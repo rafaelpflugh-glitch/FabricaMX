@@ -230,12 +230,12 @@ export const ViralShortPro: React.FC<ViralShortProProps> = (props) => {
             <OffthreadVideo
               src={resolveSrc(props.avatarSrc)}
               muted
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }}
             />
           ) : (
             <Img
               src={resolveSrc(props.avatarSrc)}
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }}
             />
           )}
         </div>

@@ -3,6 +3,7 @@ import {
   AbsoluteFill,
   Audio,
   Img,
+  OffthreadVideo,
   Sequence,
   interpolate,
   spring,
@@ -327,10 +328,18 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
             transform: `scale(${isProfit ? 1.06 : 1.0})`,
           }}
         >
-          <Img
-            src={resolveSrc(props.avatarSrc)}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-          />
+          {/\.(mp4|webm|mov)$/i.test(props.avatarSrc) ? (
+            <OffthreadVideo
+              src={resolveSrc(props.avatarSrc)}
+              muted
+              style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }}
+            />
+          ) : (
+            <Img
+              src={resolveSrc(props.avatarSrc)}
+              style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }}
+            />
+          )}
         </div>
       )}
 

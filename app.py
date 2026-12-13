@@ -23,6 +23,7 @@ from src import (
 )
 from src.llm_client import GEMINI_MODELS, load_gemini_api_key, save_gemini_api_key
 from src.pipeline import FabricaPipeline
+from src.remotion_bridge import list_available_avatars
 from src.scraper import NewsArticle
 from src.scriptwriter import ScriptPackage, list_ollama_models
 from src.video_engine import VIDEO_FILTER_PRESETS
@@ -453,7 +454,29 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             height=34,
         )
-        self.format_menu.grid(row=23, column=0, sticky="ew", padx=6, pady=(2, 10))
+        self.format_menu.grid(row=23, column=0, sticky="ew", padx=6, pady=(2, 8))
+
+        # 6d. Avatar / Apresentadora Virtual (Remotion 60fps: Pack TCG & Capítulos)
+        self._section_label(controls, "AVATAR / APRESENTADORA (REMOTION)", row=24)
+        avatar_entries = list_available_avatars()
+        self.avatar_id_to_label = {k: v for k, v in avatar_entries}
+        self.avatar_label_to_id = {v: k for k, v in avatar_entries}
+        cur_av = str(self.global_cfg.get("avatar_selecionado", "nerd_girl_avatar.png")).strip()
+        default_av_label = self.avatar_id_to_label.get(cur_av, avatar_entries[0][1])
+        self.avatar_var = ctk.StringVar(value=default_av_label)
+        self.avatar_menu = ctk.CTkOptionMenu(
+            controls,
+            values=[v for _, v in avatar_entries],
+            variable=self.avatar_var,
+            fg_color=BG_INPUT,
+            button_color=ACCENT_CYAN_DARK,
+            button_hover_color=ACCENT_CYAN,
+            dropdown_fg_color=BG_CARD,
+            dropdown_hover_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            height=34,
+        )
+        self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 10))
 
         # 7. Switches
         switch_card = ctk.CTkFrame(
@@ -463,7 +486,7 @@ class FabricaTKApp(ctk.CTk):
             border_width=1,
             border_color=BORDER_SUBTLE,
         )
-        switch_card.grid(row=24, column=0, sticky="ew", padx=6, pady=(2, 6))
+        switch_card.grid(row=26, column=0, sticky="ew", padx=6, pady=(2, 6))
         switch_card.grid_columnconfigure(0, weight=1)
         self.music_var = ctk.BooleanVar(value=bool(video_cfg.get("usar_musica", True)))
         self.music_switch = ctk.CTkSwitch(
@@ -806,6 +829,9 @@ class FabricaTKApp(ctk.CTk):
         self.global_cfg["nicho_ativo"] = self.active_niche_id
         self.global_cfg["modo_conteudo"] = LABEL_TO_MODE.get(self.mode_var.get(), "adaptador_yt")
         self.global_cfg["provedor_voz"] = LABEL_TO_VOICE_PROVIDER.get(self.voice_provider_var.get(), "auto")
+        self.global_cfg["avatar_selecionado"] = self.avatar_label_to_id.get(
+            self.avatar_var.get(), "nerd_girl_avatar.png"
+        )
         self.global_cfg["provedor_ia"] = prov
         chosen_model = self.model_var.get().strip()
         if prov == "gemini":

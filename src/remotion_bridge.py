@@ -28,8 +28,55 @@ from src.youtube_transcript import discover_youtube_candidate, fetch_transcript_
 
 REMOTION_DIR = BASE_DIR / "remotion_studio"
 REMOTION_PUBLIC_JOBS = REMOTION_DIR / "public" / "jobs"
+AVATARS_DIR = BASE_DIR / "assets" / "avatars"
+
+AVATAR_FRIENDLY_NAMES: dict[str, str] = {
+    "nerd_girl_avatar.png": "Ruiva Geek TCG (Segurando Pack)",
+    "nerd_girl_egirl.png": "E-Girl / Alt-Gamer (Quarto Neon)",
+    "nerd_girl_casual.png": "Streamer Casual (Visual Natural)",
+}
 
 LogCallback = Callable[[str], None]
+
+
+def list_available_avatars() -> list[tuple[str, str]]:
+    """Retorna lista ordenada de (arquivo_ou_none, label_amigavel) encontrados em `assets/avatars/`."""
+    items: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    valid_exts = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".mov"}
+
+    if AVATARS_DIR.exists():
+        # Primeiro os avatares principais na ordem recomendada
+        for fname, label in AVATAR_FRIENDLY_NAMES.items():
+            if (AVATARS_DIR / fname).exists():
+                items.append((fname, label))
+                seen.add(fname)
+        # Depois qualquer outra imagem ou vídeo talking-head que o usuário jogar na pasta
+        for f in sorted(AVATARS_DIR.iterdir(), key=lambda p: p.name.lower()):
+            if f.is_file() and f.suffix.lower() in valid_exts and f.name not in seen:
+                pretty = f.stem.replace("_", " ").replace("-", " ").title()
+                tag = "Vídeo" if f.suffix.lower() in {".mp4", ".webm", ".mov"} else "Foto"
+                items.append((f.name, f"{pretty} ({tag})"))
+                seen.add(f.name)
+
+    items.append(("none", "Sem Avatar (Apenas Vídeo / Cartas)"))
+    return items
+
+
+def resolve_avatar_path(config: dict[str, Any], allow_default: bool = True) -> Path | None:
+    """Resolve o caminho do avatar selecionado na interface (ou None se 'none')."""
+    selected = str(config.get("avatar_selecionado") or "").strip()
+    if selected.lower() == "none":
+        return None
+    if selected:
+        candidate = AVATARS_DIR / selected
+        if candidate.exists():
+            return candidate
+    if allow_default:
+        default_path = AVATARS_DIR / "nerd_girl_avatar.png"
+        if default_path.exists():
+            return default_path
+    return None
 
 
 def _log(log_cb: LogCallback | None, msg: str) -> None:
@@ -242,6 +289,9 @@ REGRAS ESTRITAS:
     logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
     rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
 
+    avatar_path = resolve_avatar_path(config, allow_default=False)
+    rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}") if avatar_path else ""
+
     annotations = []
     if data.get("anotacao_1"):
         annotations.append({"startSec": 7.5, "endSec": 14.5, "badge": "DETALHE", "text": str(data["anotacao_1"])[:56]})
@@ -265,6 +315,7 @@ REGRAS ESTRITAS:
         "sfxWhooshSrc": sfx["whoosh"],
         "words": [{"text": w.text, "start": w.start, "end": w.end} for w in word_timings],
         "annotations": annotations,
+        "avatarSrc": rel_avatar,
         "captionYPercent": 79,
     }
 
@@ -392,8 +443,12 @@ def run_remotion_tcg_pipeline(
     logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
     rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
 
-    avatar_path = BASE_DIR / "assets" / "avatars" / "nerd_girl_avatar.png"
-    rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name="avatar.png") if avatar_path.exists() else ""
+    avatar_path = resolve_avatar_path(config, allow_default=True)
+    rel_avatar = (
+        stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}")
+        if avatar_path
+        else ""
+    )
 
     sec_per_card = max(3.2, (voice_dur - 2.4) / max(1, len(staged_cards)))
     canal_nome = str(config.get("canal_nome") or "Vice Radar")
