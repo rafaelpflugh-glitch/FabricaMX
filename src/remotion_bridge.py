@@ -33,6 +33,7 @@ REMOTION_PUBLIC_JOBS = REMOTION_DIR / "public" / "jobs"
 AVATARS_DIR = BASE_DIR / "assets" / "avatars"
 
 AVATAR_FRIENDLY_NAMES: dict[str, str] = {
+    "ruiva_casual_laranja.png": "Ruiva Casual Natural • Laranja (Olhos Castanhos)",
     "ruiva_pack_pokemon.png": "Ruiva Alt E-Girl • Pack Pokémon (PC Dark)",
     "ruiva_pack_magic.png": "Ruiva Alt E-Girl • Pack Magic (PC Dark)",
     "nerd_girl_avatar.png": "Ruiva Alt E-Girl • Pack Neutro (PC Dark)",
