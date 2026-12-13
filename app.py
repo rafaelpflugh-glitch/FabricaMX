@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import customtkinter as ctk
 
 from src import (
+    BASE_DIR,
     build_runtime_config,
     get_niche_paths,
     list_niches,
@@ -460,14 +462,18 @@ class FabricaTKApp(ctk.CTk):
 
         # 6d. Avatar / Apresentadora Virtual (Remotion 60fps: Pack TCG & Capítulos)
         self._section_label(controls, "AVATAR / APRESENTADORA (REMOTION)", row=24)
+        avatar_row = ctk.CTkFrame(controls, fg_color="transparent")
+        avatar_row.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 6))
+        avatar_row.grid_columnconfigure(0, weight=1)
+
         avatar_entries = list_available_avatars()
         self.avatar_id_to_label = {k: v for k, v in avatar_entries}
         self.avatar_label_to_id = {v: k for k, v in avatar_entries}
-        cur_av = str(self.global_cfg.get("avatar_selecionado", "nerd_girl_avatar.png")).strip()
+        cur_av = str(self.global_cfg.get("avatar_selecionado", "ruiva_pack_pokemon.png")).strip()
         default_av_label = self.avatar_id_to_label.get(cur_av, avatar_entries[0][1])
         self.avatar_var = ctk.StringVar(value=default_av_label)
         self.avatar_menu = ctk.CTkOptionMenu(
-            controls,
+            avatar_row,
             values=[v for _, v in avatar_entries],
             variable=self.avatar_var,
             fg_color=BG_INPUT,
@@ -478,10 +484,84 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             height=34,
         )
-        self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 8))
+        self.avatar_menu.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        ctk.CTkButton(
+            avatar_row,
+            text="↻",
+            width=36,
+            height=34,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=ACCENT_CYAN_DARK,
+            text_color=ACCENT_CYAN,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            command=self._refresh_avatars,
+        ).grid(row=0, column=1)
+
+        # Atalhos 1-clique para animar a apresentadora GRÁTIS no navegador (sem baixar nada!)
+        anim_links = ctk.CTkFrame(controls, fg_color="transparent")
+        anim_links.grid(row=26, column=0, sticky="ew", padx=6, pady=(0, 8))
+        anim_links.grid_columnconfigure(0, weight=1)
+        anim_links.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkButton(
+            anim_links,
+            text="🌐 Hedra (Lip-Sync)",
+            height=28,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=ACCENT_CYAN_DARK,
+            text_color=ACCENT_CYAN,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=lambda: self._open_web_animator("https://www.hedra.com/", "Hedra Lip-Sync"),
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 3), pady=(0, 4))
+
+        ctk.CTkButton(
+            anim_links,
+            text="🌐 Kling Avatar",
+            height=28,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=ACCENT_CYAN_DARK,
+            text_color=ACCENT_CYAN,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=lambda: self._open_web_animator(
+                "https://app.klingai.com/global/ai-human/video/new", "Kling AI Avatar"
+            ),
+        ).grid(row=0, column=1, sticky="ew", padx=(3, 0), pady=(0, 4))
+
+        ctk.CTkButton(
+            anim_links,
+            text="📁 Kit Foto + Áudio",
+            height=28,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._open_kit_folder,
+        ).grid(row=1, column=0, sticky="ew", padx=(0, 3))
+
+        ctk.CTkButton(
+            anim_links,
+            text="📁 Salvar .MP4 Aqui",
+            height=28,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            text_color=ACCENT_YELLOW,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._open_avatars_folder,
+        ).grid(row=1, column=1, sticky="ew", padx=(3, 0))
 
         # 6e. Animador de Avatar Falante (ZeroGPU HuggingFace / fal.ai opcional ou .MP4 pronto em assets/avatars)
-        self._section_label(controls, "ANIMAR AVATAR FALANDO (OPCIONAL / API)", row=26)
+        self._section_label(controls, "ANIMAR AVATAR FALANDO (OPCIONAL / API)", row=27)
         cur_anim = str(self.global_cfg.get("animador_avatar", "none")).strip().lower()
         self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["none"]))
         self.animator_menu = ctk.CTkOptionMenu(
@@ -496,7 +576,7 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             height=34,
         )
-        self.animator_menu.grid(row=27, column=0, sticky="ew", padx=6, pady=(2, 6))
+        self.animator_menu.grid(row=28, column=0, sticky="ew", padx=6, pady=(2, 6))
 
         self.fal_key_entry = ctk.CTkEntry(
             controls,
@@ -510,7 +590,7 @@ class FabricaTKApp(ctk.CTk):
         saved_anim_key = load_animator_key("hf_token") or load_animator_key("fal_api_key")
         if saved_anim_key:
             self.fal_key_entry.insert(0, saved_anim_key)
-        self.fal_key_entry.grid(row=28, column=0, sticky="ew", padx=6, pady=(0, 10))
+        self.fal_key_entry.grid(row=29, column=0, sticky="ew", padx=6, pady=(0, 10))
 
         # 7. Switches
         switch_card = ctk.CTkFrame(
@@ -520,7 +600,7 @@ class FabricaTKApp(ctk.CTk):
             border_width=1,
             border_color=BORDER_SUBTLE,
         )
-        switch_card.grid(row=29, column=0, sticky="ew", padx=6, pady=(2, 6))
+        switch_card.grid(row=30, column=0, sticky="ew", padx=6, pady=(2, 6))
         switch_card.grid_columnconfigure(0, weight=1)
         self.music_var = ctk.BooleanVar(value=bool(video_cfg.get("usar_musica", True)))
         self.music_switch = ctk.CTkSwitch(
@@ -1106,6 +1186,29 @@ class FabricaTKApp(ctk.CTk):
     def _open_assets_folder(self) -> None:
         paths = get_niche_paths(self.active_niche_id)
         self._open_folder(paths["assets_dir"])
+
+    def _open_kit_folder(self) -> None:
+        self._open_folder(BASE_DIR / "assets" / "avatars" / "kit_animacao_gratis")
+
+    def _open_avatars_folder(self) -> None:
+        self._open_folder(BASE_DIR / "assets" / "avatars")
+
+    def _open_web_animator(self, url: str, label: str) -> None:
+        try:
+            webbrowser.open(url)
+            self._append_log(f"[Avatar] Abrindo {label} no navegador ({url})...")
+        except Exception as exc:
+            self._append_log(f"[Avatar] Não foi possível abrir o navegador ({exc}).")
+
+    def _refresh_avatars(self) -> None:
+        entries = list_available_avatars()
+        self.avatar_id_to_label = {k: v for k, v in entries}
+        self.avatar_label_to_id = {v: k for k, v in entries}
+        labels = [v for _, v in entries]
+        self.avatar_menu.configure(values=labels)
+        if self.avatar_var.get() not in labels and labels:
+            self.avatar_var.set(labels[0])
+        self._append_log(f"[Avatar] Lista recarregada ({len(labels) - 1} avatar(es) prontos em assets/avatars/).")
 
 
 def main() -> None:
