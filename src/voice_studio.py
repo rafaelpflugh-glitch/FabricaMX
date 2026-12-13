@@ -43,7 +43,27 @@ GEMINI_VOICES = {
     "masculino_grave": "Charon",
     "masculino_calmo": "Orus",
     "feminino_energetico": "Aoede",
+    "feminino_criadora_br": "Leda",
     "feminino_calmo": "Kore",
+}
+
+# Direção de atuação anti-locutor-de-IA para cada estilo
+GEMINI_STYLE_PROMPTS = {
+    "feminino_criadora_br": (
+        "Atue como uma jovem brasileira de 24 anos gravando um vídeo espontâneo no celular para o TikTok no seu quarto. "
+        "Fale em português do Brasil coloquial, super natural e próximo da câmera, como quem conversa animada com amigos — "
+        "com leve respiração natural, pequenas pausas humanas, curiosidade real e sorriso na voz, "
+        "SEM tom de locutora de comercial e SEM leitura mecânica:"
+    ),
+    "feminino_energetico": (
+        "Atue como uma criadora brasileira jovem e carismática reagindo ao vivo para a câmera do celular. "
+        "Fale em português do Brasil fluido, espontâneo e natural, variando emoção e ritmo humano, "
+        "SEM soar como robô nem narradora institucional:"
+    ),
+    "masculino_energetico": (
+        "Fale em português do Brasil como um criador gamer carismático conversando direto com a galera, "
+        "ritmo dinâmico, natural, com ênfase real nas partes surpreendentes, sem soar robótico:"
+    ),
 }
 
 
@@ -290,9 +310,9 @@ def synthesize_elevenlabs_tts(
         "text": text,
         "model_id": "eleven_multilingual_v2",
         "voice_settings": {
-            "stability": 0.45,
-            "similarity_boost": 0.80,
-            "style": 0.35,
+            "stability": 0.34,
+            "similarity_boost": 0.82,
+            "style": 0.48,
             "use_speaker_boost": True,
         },
     }
@@ -331,7 +351,12 @@ def synthesize_pro_voice(
     if prov == "elevenlabs":
         try:
             mp3_el = work_dir / "narration_elevenlabs.mp3"
-            v_id = str(config.get("elevenlabs_voice_id") or "pNInz6obpgDQGcFmaJgB")
+            default_el_voice = (
+                _load_secret("elevenlabs_voice_id_feminino") or "EXAVITQu4vr4xnSDxMaL"
+                if voice_style.startswith("feminino")
+                else (_load_secret("elevenlabs_voice_id") or "pNInz6obpgDQGcFmaJgB")
+            )
+            v_id = str(config.get("elevenlabs_voice_id") or default_el_voice)
             out_p, dur = synthesize_elevenlabs_tts(spoken, mp3_el, voice_id=v_id, log_cb=log_cb)
             return out_p, dur, _estimate_word_timings(spoken, dur)
         except Exception as exc:
@@ -341,7 +366,13 @@ def synthesize_pro_voice(
     if prov == "omnivoice":
         try:
             wav_p = work_dir / "narration_omnivoice.wav"
-            out_p, dur = synthesize_omnivoice_local(spoken, wav_p, log_cb=log_cb)
+            ref_wav = BASE_DIR / "assets" / "avatars" / "voz_referencia.wav"
+            out_p, dur = synthesize_omnivoice_local(
+                spoken,
+                wav_p,
+                ref_audio_path=ref_wav if ref_wav.exists() else None,
+                log_cb=log_cb,
+            )
             return out_p, dur, _estimate_word_timings(spoken, dur)
         except Exception as exc:
             _log(log_cb, f"[VoiceStudio] OmniVoice indisponível ({exc}); alternando para Gemini TTS...")
@@ -351,15 +382,15 @@ def synthesize_pro_voice(
         try:
             wav_p = work_dir / "narration_gemini.wav"
             v_name = GEMINI_VOICES.get(voice_style, "Puck")
-            style_hint = (
-                "Speak in energetic, natural American English like a viral YouTube Shorts creator:"
-                if idioma.lower().startswith("en")
-                else (
-                    "Habla en español mexicano energético y natural como creador viral de TikTok:"
-                    if idioma.lower().startswith("es")
-                    else "Fale em português do Brasil com energia natural, entonação expressiva e ritmo envolvente de criador viral:"
+            if idioma.lower().startswith("en"):
+                style_hint = "Speak in casual, candid American English like a 24-year-old creator recording a spontaneous TikTok on their phone:"
+            elif idioma.lower().startswith("es"):
+                style_hint = "Habla en español mexicano súper natural y espontáneo como creadora grabando un TikTok con su celular:"
+            else:
+                style_hint = GEMINI_STYLE_PROMPTS.get(
+                    voice_style,
+                    GEMINI_STYLE_PROMPTS["masculino_energetico"],
                 )
-            )
             out_p, dur = synthesize_gemini_tts(spoken, wav_p, voice_name=v_name, style_hint=style_hint, log_cb=log_cb)
             return out_p, dur, _estimate_word_timings(spoken, dur)
         except Exception as exc:

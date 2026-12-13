@@ -73,6 +73,7 @@ export type TcgPackOpeningProps = {
   sfxJackpotSrc?: string;
   narrationAudioSrc?: string;
   avatarSrc?: string;
+  avatarVideoSrc?: string;
   ctaText?: string;
 };
 

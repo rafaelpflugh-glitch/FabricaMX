@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src import BASE_DIR, OUTPUT_DIR, slugify
+from src.avatar_animator import animate_talking_avatar
 from src.llm_client import generate_text_llm
 from src.scraper import NewsArticle
 from src.scriptwriter import ScriptPackage, _clean_script_text, _language_pack, _normalize_hashtags, _parse_json_response
@@ -31,9 +32,10 @@ REMOTION_PUBLIC_JOBS = REMOTION_DIR / "public" / "jobs"
 AVATARS_DIR = BASE_DIR / "assets" / "avatars"
 
 AVATAR_FRIENDLY_NAMES: dict[str, str] = {
-    "nerd_girl_avatar.png": "Ruiva Alt E-Girl TCG (Franjinha Reta + Olhos Azuis)",
-    "nerd_girl_ruiva_fofa.png": "Ruiva Geek Fofa (Olhos Azuis + Quarto Claro)",
-    "nerd_girl_ruiva_castanhos.png": "Ruiva Geek Fofa (Olhos Castanhos + Franjinha)",
+    "nerd_girl_avatar.png": "Ruiva Alt E-Girl • Câmera Celular Real",
+    "nerd_girl_alt_studio.png": "Ruiva Alt E-Girl • Estúdio Dark",
+    "nerd_girl_ruiva_fofa.png": "Ruiva Geek Fofa (Olhos Azuis)",
+    "nerd_girl_ruiva_castanhos.png": "Ruiva Geek Fofa (Olhos Castanhos)",
     "nerd_girl_ruiva_natural.png": "Ruiva Geek TCG (Sem Franja)",
     "nerd_girl_egirl.png": "E-Girl Morena / Alt-Gamer (Quarto Neon)",
     "nerd_girl_casual.png": "Streamer Casual (Visual Natural)",
@@ -434,7 +436,7 @@ def run_remotion_tcg_pipeline(
         work_dir=work_dir,
         config=config,
         provider=voice_provider,
-        voice_style="feminino_energetico",
+        voice_style="feminino_criadora_br",
         log_cb=log_cb,
     )
     rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
@@ -447,13 +449,27 @@ def run_remotion_tcg_pipeline(
     rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
 
     avatar_path = resolve_avatar_path(config, allow_default=True)
-    rel_avatar = (
-        stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}")
-        if avatar_path
-        else ""
-    )
+    rel_avatar = ""
+    rel_avatar_video = ""
+    if avatar_path:
+        rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}")
+        try:
+            # Anima o gancho inicial (4.2s) com Kling Avatar v2 / OmniHuman se o usuário ativou o animador no app!
+            animated = animate_talking_avatar(
+                image_path=avatar_path,
+                audio_path=voice_path,
+                work_dir=work_dir / "avatar_anim",
+                config=config,
+                max_seconds=4.2,
+                log_cb=log_cb,
+            )
+            if animated != avatar_path and animated.suffix.lower() in {".mp4", ".webm", ".mov"}:
+                rel_avatar_video = stage_asset_for_remotion(animated, job_public, target_name=f"avatar_talking{animated.suffix}")
+        except Exception as exc:
+            _log(log_cb, f"[RemotionTCG] Aviso no animador de avatar ({exc}); mantendo foto estática.")
 
-    sec_per_card = max(3.2, (voice_dur - 2.4) / max(1, len(staged_cards)))
+    intro_sec = 3.8 if (rel_avatar_video or (avatar_path and avatar_path.suffix.lower() in {".mp4", ".webm", ".mov"})) else 2.4
+    sec_per_card = max(3.2, (voice_dur - intro_sec) / max(1, len(staged_cards)))
     canal_nome = str(config.get("canal_nome") or "Vice Radar")
     canal_handle = str(config.get("canal_handle") or "@viceradar")
     accent = "#FF2ED1" if use_pokemon else "#F59E0B"
@@ -473,6 +489,7 @@ def run_remotion_tcg_pipeline(
         "sfxJackpotSrc": sfx["jackpot"],
         "narrationAudioSrc": rel_voice,
         "avatarSrc": rel_avatar,
+        "avatarVideoSrc": rel_avatar_video,
         "ctaText": "COMENTA: ABRIRIA OU DEIXAVA LACRADO? 👇",
     }
 

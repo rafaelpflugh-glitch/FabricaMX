@@ -21,6 +21,7 @@ from src import (
     save_config,
     save_niche_config,
 )
+from src.avatar_animator import ANIMATOR_LABELS, load_animator_key, save_animator_key
 from src.llm_client import GEMINI_MODELS, load_gemini_api_key, save_gemini_api_key
 from src.pipeline import FabricaPipeline
 from src.remotion_bridge import list_available_avatars
@@ -64,6 +65,7 @@ VOICE_PROVIDER_LABELS = {
     "elevenlabs": "ElevenLabs (API)",
 }
 LABEL_TO_VOICE_PROVIDER = {v: k for k, v in VOICE_PROVIDER_LABELS.items()}
+LABEL_TO_ANIMATOR = {v: k for k, v in ANIMATOR_LABELS.items()}
 
 PROVIDER_LABELS = {
     "gemini": "Gemini API (Grátis • Recomendado)",
@@ -476,7 +478,39 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             height=34,
         )
-        self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 10))
+        self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 8))
+
+        # 6e. Animador de Avatar Falante (Kling Avatar v2 / ByteDance OmniHuman via fal.ai)
+        self._section_label(controls, "ANIMAR AVATAR FALANDO (KLING / OMNIHUMAN)", row=26)
+        cur_anim = str(self.global_cfg.get("animador_avatar", "none")).strip().lower()
+        self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["none"]))
+        self.animator_menu = ctk.CTkOptionMenu(
+            controls,
+            values=list(ANIMATOR_LABELS.values()),
+            variable=self.animator_var,
+            fg_color=BG_INPUT,
+            button_color=ACCENT_CYAN_DARK,
+            button_hover_color=ACCENT_CYAN,
+            dropdown_fg_color=BG_CARD,
+            dropdown_hover_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            height=34,
+        )
+        self.animator_menu.grid(row=27, column=0, sticky="ew", padx=6, pady=(2, 6))
+
+        self.fal_key_entry = ctk.CTkEntry(
+            controls,
+            placeholder_text="Chave fal.ai (FAL_KEY • opcional p/ avatar falando real)",
+            show="*",
+            fg_color=BG_INPUT,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            height=32,
+        )
+        saved_fal_key = load_animator_key("fal_api_key")
+        if saved_fal_key:
+            self.fal_key_entry.insert(0, saved_fal_key)
+        self.fal_key_entry.grid(row=28, column=0, sticky="ew", padx=6, pady=(0, 10))
 
         # 7. Switches
         switch_card = ctk.CTkFrame(
@@ -486,7 +520,7 @@ class FabricaTKApp(ctk.CTk):
             border_width=1,
             border_color=BORDER_SUBTLE,
         )
-        switch_card.grid(row=26, column=0, sticky="ew", padx=6, pady=(2, 6))
+        switch_card.grid(row=29, column=0, sticky="ew", padx=6, pady=(2, 6))
         switch_card.grid_columnconfigure(0, weight=1)
         self.music_var = ctk.BooleanVar(value=bool(video_cfg.get("usar_musica", True)))
         self.music_switch = ctk.CTkSwitch(
@@ -832,6 +866,7 @@ class FabricaTKApp(ctk.CTk):
         self.global_cfg["avatar_selecionado"] = self.avatar_label_to_id.get(
             self.avatar_var.get(), "nerd_girl_avatar.png"
         )
+        self.global_cfg["animador_avatar"] = LABEL_TO_ANIMATOR.get(self.animator_var.get(), "none")
         self.global_cfg["provedor_ia"] = prov
         chosen_model = self.model_var.get().strip()
         if prov == "gemini":
@@ -842,6 +877,9 @@ class FabricaTKApp(ctk.CTk):
         api_key = self.gemini_key_entry.get().strip()
         if api_key:
             save_gemini_api_key(api_key)
+        fal_key = self.fal_key_entry.get().strip()
+        if fal_key:
+            save_animator_key(fal_key, field="fal_api_key")
 
         video_cfg = dict(self.global_cfg.get("video", {}))
         video_cfg["usar_musica"] = bool(self.music_var.get())
@@ -869,6 +907,7 @@ class FabricaTKApp(ctk.CTk):
 
         self.runtime_cfg = build_runtime_config(self.global_cfg, self.active_niche_id)
         self.runtime_cfg["gemini_api_key"] = api_key
+        self.runtime_cfg["fal_api_key"] = fal_key
         self.runtime_cfg["video_url_opcional"] = self.custom_video_entry.get().strip()
         self.runtime_cfg["placar_opcional"] = self.placar_entry.get().strip()
         return self.runtime_cfg

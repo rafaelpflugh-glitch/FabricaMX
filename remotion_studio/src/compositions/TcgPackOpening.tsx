@@ -183,7 +183,11 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const secPerCard = props.secondsPerCard ?? 3.4;
-  const introFrames = Math.round(2.4 * fps);
+  const talkingIntroSrc =
+    props.avatarVideoSrc ||
+    (props.avatarSrc && /\.(mp4|webm|mov)$/i.test(props.avatarSrc) ? props.avatarSrc : "");
+  const isVideoAvatar = Boolean(talkingIntroSrc);
+  const introFrames = Math.round((isVideoAvatar ? 3.8 : 2.4) * fps);
   const cardFrames = Math.round(secPerCard * fps);
 
   // Calculate live running balance up to current frame!
@@ -255,42 +259,94 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
         </div>
       </div>
 
-      {/* Intro title flash */}
+      {/* Intro: Full-screen talking avatar (se animado via Kling/OmniHuman/.mp4) ou cartela estilizada */}
       <Sequence from={0} durationInFrames={introFrames}>
-        <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", padding: 60, gap: 28 }}>
-          <div
-            style={{
-              padding: "12px 28px",
-              borderRadius: 18,
-              background: `${props.accentColor}26`,
-              border: `3px solid ${props.accentColor}`,
-              fontFamily: "Impact, sans-serif",
-              fontSize: 40,
-              color: "#FFFFFF",
-              textTransform: "uppercase",
-              letterSpacing: 1.2,
-            }}
-          >
-            {props.packTitle}
-          </div>
-          <div
-            style={{
-              fontFamily: "Impact, sans-serif",
-              fontSize: 78,
-              color: "#FFFFFF",
-              textAlign: "center",
-              textTransform: "uppercase",
-              lineHeight: 1.15,
-              WebkitTextStroke: "3px #000000",
-              paintOrder: "stroke fill",
-              textShadow: `0 10px 34px ${props.accentColor}88`,
-            }}
-          >
-            VALE A PENA ABRIR
-            <br />
-            <span style={{ color: "#FACC15" }}>OU DEIXAR LACRADO?</span>
-          </div>
-        </AbsoluteFill>
+        {isVideoAvatar ? (
+          <AbsoluteFill>
+            <OffthreadVideo
+              src={resolveSrc(talkingIntroSrc)}
+              muted
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            />
+            <AbsoluteFill
+              style={{
+                background: "linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.0) 45%, rgba(0,0,0,0.82) 100%)",
+                justifyContent: "flex-end",
+                alignItems: "center",
+                padding: "0 48px 180px 48px",
+                gap: 18,
+              }}
+            >
+              <div
+                style={{
+                  padding: "10px 24px",
+                  borderRadius: 16,
+                  background: "rgba(9, 13, 24, 0.85)",
+                  border: `3px solid ${props.accentColor}`,
+                  fontFamily: "Impact, sans-serif",
+                  fontSize: 34,
+                  color: "#FFFFFF",
+                  textTransform: "uppercase",
+                  letterSpacing: 1.1,
+                }}
+              >
+                {props.packTitle}
+              </div>
+              <div
+                style={{
+                  fontFamily: "Impact, sans-serif",
+                  fontSize: 66,
+                  color: "#FFFFFF",
+                  textAlign: "center",
+                  textTransform: "uppercase",
+                  lineHeight: 1.12,
+                  WebkitTextStroke: "3px #000000",
+                  paintOrder: "stroke fill",
+                  textShadow: `0 10px 30px ${props.accentColor}88`,
+                }}
+              >
+                VALE A PENA ABRIR
+                <br />
+                <span style={{ color: "#FACC15" }}>OU DEIXAR LACRADO?</span>
+              </div>
+            </AbsoluteFill>
+          </AbsoluteFill>
+        ) : (
+          <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", padding: 60, gap: 28 }}>
+            <div
+              style={{
+                padding: "12px 28px",
+                borderRadius: 18,
+                background: `${props.accentColor}26`,
+                border: `3px solid ${props.accentColor}`,
+                fontFamily: "Impact, sans-serif",
+                fontSize: 40,
+                color: "#FFFFFF",
+                textTransform: "uppercase",
+                letterSpacing: 1.2,
+              }}
+            >
+              {props.packTitle}
+            </div>
+            <div
+              style={{
+                fontFamily: "Impact, sans-serif",
+                fontSize: 78,
+                color: "#FFFFFF",
+                textAlign: "center",
+                textTransform: "uppercase",
+                lineHeight: 1.15,
+                WebkitTextStroke: "3px #000000",
+                paintOrder: "stroke fill",
+                textShadow: `0 10px 34px ${props.accentColor}88`,
+              }}
+            >
+              VALE A PENA ABRIR
+              <br />
+              <span style={{ color: "#FACC15" }}>OU DEIXAR LACRADO?</span>
+            </div>
+          </AbsoluteFill>
+        )}
       </Sequence>
 
       {/* Card-by-card flip sequence */}
@@ -310,8 +366,8 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
         </Sequence>
       ))}
 
-      {/* Corner Nerd Girl Virtual Presenter Avatar (pulsa com reação quando sai lucro/hit!) */}
-      {props.avatarSrc && (
+      {/* Corner Nerd Girl Virtual Presenter Avatar (não duplica durante a intro em tela cheia!) */}
+      {props.avatarSrc && (!isVideoAvatar || frame >= introFrames) && (
         <div
           style={{
             position: "absolute",
