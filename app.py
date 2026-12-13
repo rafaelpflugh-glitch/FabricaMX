@@ -480,10 +480,10 @@ class FabricaTKApp(ctk.CTk):
         )
         self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 8))
 
-        # 6e. Animador de Avatar Falante (Kling Avatar v2 / ByteDance OmniHuman via fal.ai)
-        self._section_label(controls, "ANIMAR AVATAR FALANDO (KLING / OMNIHUMAN)", row=26)
-        cur_anim = str(self.global_cfg.get("animador_avatar", "none")).strip().lower()
-        self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["none"]))
+        # 6e. Animador de Avatar Falante (100% GRÁTIS via ZeroGPU HuggingFace ou fal.ai opcional)
+        self._section_label(controls, "ANIMAR AVATAR FALANDO (100% GRÁTIS ZEROGPU)", row=26)
+        cur_anim = str(self.global_cfg.get("animador_avatar", "hf_free_auto")).strip().lower()
+        self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["hf_free_auto"]))
         self.animator_menu = ctk.CTkOptionMenu(
             controls,
             values=list(ANIMATOR_LABELS.values()),
@@ -500,16 +500,16 @@ class FabricaTKApp(ctk.CTk):
 
         self.fal_key_entry = ctk.CTkEntry(
             controls,
-            placeholder_text="Chave fal.ai (FAL_KEY • opcional p/ avatar falando real)",
+            placeholder_text="Token HF grátis (hf_...) p/ mais cota ZeroGPU (ou chave fal.ai)",
             show="*",
             fg_color=BG_INPUT,
             border_color=BORDER_SUBTLE,
             text_color=TEXT_PRIMARY,
             height=32,
         )
-        saved_fal_key = load_animator_key("fal_api_key")
-        if saved_fal_key:
-            self.fal_key_entry.insert(0, saved_fal_key)
+        saved_anim_key = load_animator_key("hf_token") or load_animator_key("fal_api_key")
+        if saved_anim_key:
+            self.fal_key_entry.insert(0, saved_anim_key)
         self.fal_key_entry.grid(row=28, column=0, sticky="ew", padx=6, pady=(0, 10))
 
         # 7. Switches
@@ -866,7 +866,7 @@ class FabricaTKApp(ctk.CTk):
         self.global_cfg["avatar_selecionado"] = self.avatar_label_to_id.get(
             self.avatar_var.get(), "nerd_girl_avatar.png"
         )
-        self.global_cfg["animador_avatar"] = LABEL_TO_ANIMATOR.get(self.animator_var.get(), "none")
+        self.global_cfg["animador_avatar"] = LABEL_TO_ANIMATOR.get(self.animator_var.get(), "hf_free_auto")
         self.global_cfg["provedor_ia"] = prov
         chosen_model = self.model_var.get().strip()
         if prov == "gemini":
@@ -877,9 +877,12 @@ class FabricaTKApp(ctk.CTk):
         api_key = self.gemini_key_entry.get().strip()
         if api_key:
             save_gemini_api_key(api_key)
-        fal_key = self.fal_key_entry.get().strip()
-        if fal_key:
-            save_animator_key(fal_key, field="fal_api_key")
+        anim_key = self.fal_key_entry.get().strip()
+        if anim_key:
+            if anim_key.startswith("hf_"):
+                save_animator_key(anim_key, field="hf_token")
+            else:
+                save_animator_key(anim_key, field="fal_api_key")
 
         video_cfg = dict(self.global_cfg.get("video", {}))
         video_cfg["usar_musica"] = bool(self.music_var.get())
@@ -907,7 +910,10 @@ class FabricaTKApp(ctk.CTk):
 
         self.runtime_cfg = build_runtime_config(self.global_cfg, self.active_niche_id)
         self.runtime_cfg["gemini_api_key"] = api_key
-        self.runtime_cfg["fal_api_key"] = fal_key
+        if anim_key.startswith("hf_"):
+            self.runtime_cfg["hf_token"] = anim_key
+        else:
+            self.runtime_cfg["fal_api_key"] = anim_key
         self.runtime_cfg["video_url_opcional"] = self.custom_video_entry.get().strip()
         self.runtime_cfg["placar_opcional"] = self.placar_entry.get().strip()
         return self.runtime_cfg
