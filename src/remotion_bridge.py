@@ -31,7 +31,8 @@ REMOTION_PUBLIC_JOBS = REMOTION_DIR / "public" / "jobs"
 AVATARS_DIR = BASE_DIR / "assets" / "avatars"
 
 AVATAR_FRIENDLY_NAMES: dict[str, str] = {
-    "nerd_girl_avatar.png": "Ruiva Geek TCG (Segurando Pack)",
+    "nerd_girl_avatar.png": "Ruiva Geek TCG (Franjinha + Gatinho)",
+    "nerd_girl_ruiva_natural.png": "Ruiva Geek TCG (Sem Franja)",
     "nerd_girl_egirl.png": "E-Girl / Alt-Gamer (Quarto Neon)",
     "nerd_girl_casual.png": "Streamer Casual (Visual Natural)",
 }
