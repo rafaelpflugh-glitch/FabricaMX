@@ -266,6 +266,48 @@ def synthesize_omnivoice_local(
     return out_wav, dur
 
 
+def synthesize_elevenlabs_tts(
+    text: str,
+    out_mp3: Path,
+    voice_id: str = "pNInz6obpgDQGcFmaJgB",
+    api_key: str = "",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, float]:
+    """Sintetiza narração cinematográfica via ElevenLabs API (`eleven_multilingual_v2`) usando `elevenlabs_api_key` em secrets.json."""
+    key = (api_key or "").strip() or _load_secret("elevenlabs_api_key")
+    if not key:
+        raise RuntimeError(
+            "Chave 'elevenlabs_api_key' não encontrada em secrets.json. "
+            "Adicione sua chave ou use Gemini Flash TTS (grátis!)."
+        )
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    headers = {
+        "xi-api-key": key,
+        "Content-Type": "application/json",
+        "Accept": "audio/mpeg",
+    }
+    payload = {
+        "text": text,
+        "model_id": "eleven_multilingual_v2",
+        "voice_settings": {
+            "stability": 0.45,
+            "similarity_boost": 0.80,
+            "style": 0.35,
+            "use_speaker_boost": True,
+        },
+    }
+    resp = requests.post(url, headers=headers, json=payload, timeout=75)
+    if resp.status_code in (401, 403):
+        raise RuntimeError("Chave ElevenLabs inválida ou sem saldo.")
+    if resp.status_code != 200:
+        raise RuntimeError(f"ElevenLabs HTTP {resp.status_code}: {resp.text[:220]}")
+    out_mp3.parent.mkdir(parents=True, exist_ok=True)
+    out_mp3.write_bytes(resp.content)
+    dur = probe_audio_duration(out_mp3)
+    _log(log_cb, f"[VoiceStudio] ElevenLabs gerado com sucesso ({dur:.1f}s)!")
+    return out_mp3, dur
+
+
 def synthesize_pro_voice(
     text: str,
     work_dir: Path,
@@ -277,6 +319,7 @@ def synthesize_pro_voice(
     """
     Orquestrador unificado de voz de alta qualidade:
     - 'auto' / 'gemini_tts': tenta Gemini Flash TTS (voz humana realista grátis!) e cai para Edge-TTS se offline/429.
+    - 'elevenlabs': usa ElevenLabs API (`elevenlabs_api_key` em secrets.json), com fallback para Gemini TTS -> Edge-TTS.
     - 'omnivoice': usa OmniVoice local se instalado, com fallback para Gemini TTS -> Edge-TTS.
     - 'edge_tts': usa Edge-TTS direto com WordBoundary exato.
     """
@@ -284,6 +327,16 @@ def synthesize_pro_voice(
     idioma = str(config.get("idioma", "pt-BR"))
     spoken = normalize_text_for_tts(text, idioma=idioma)
     prov = (provider or str(config.get("provedor_voz") or "auto")).strip().lower()
+
+    if prov == "elevenlabs":
+        try:
+            mp3_el = work_dir / "narration_elevenlabs.mp3"
+            v_id = str(config.get("elevenlabs_voice_id") or "pNInz6obpgDQGcFmaJgB")
+            out_p, dur = synthesize_elevenlabs_tts(spoken, mp3_el, voice_id=v_id, log_cb=log_cb)
+            return out_p, dur, _estimate_word_timings(spoken, dur)
+        except Exception as exc:
+            _log(log_cb, f"[VoiceStudio] ElevenLabs indisponível ({exc}); alternando para Gemini TTS...")
+            prov = "gemini_tts"
 
     if prov == "omnivoice":
         try:

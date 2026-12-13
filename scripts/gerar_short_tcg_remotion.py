@@ -97,6 +97,8 @@ def main() -> None:
 
     logo_path = BASE_DIR / "nichos" / "gta_vi" / "assets" / "branding" / "logo_gta_vi.png"
     rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name="logo.png") if logo_path.exists() else ""
+    avatar_path = BASE_DIR / "assets" / "avatars" / "nerd_girl_avatar.png"
+    rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name="avatar.png") if avatar_path.exists() else ""
 
     sec_per_card = max(3.2, (voice_dur - 2.4) / max(1, len(staged_cards)))
     props = {
@@ -113,6 +115,7 @@ def main() -> None:
         "sfxDingSrc": sfx["ding"],
         "sfxJackpotSrc": sfx["jackpot"],
         "narrationAudioSrc": rel_voice,
+        "avatarSrc": rel_avatar,
         "ctaText": "COMENTA: ABRIRIA OU DEIXAVA LACRADO? 👇",
     }
 

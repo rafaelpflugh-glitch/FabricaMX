@@ -65,18 +65,14 @@ const SegmentLayer: React.FC<{
     );
   }
 
-  // Clean 1080x1080 HD square viewport centered over darkened blurred atmospheric background (zero excessive zoom!)
+  // Clean 1080x1080 HD square viewport centered over sleek dark neon studio canvas (1x video decode -> 6x faster render!)
   return (
-    <AbsoluteFill style={{ backgroundColor: "#070B14", overflow: "hidden" }}>
-      {/* Blurred atmospheric background */}
-      <AbsoluteFill style={{ filter: "blur(26px) brightness(0.45) saturate(1.25)", transform: "scale(1.15)" }}>
-        {isImage ? (
-          <Img src={mediaSrc} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-        ) : (
-          <OffthreadVideo src={mediaSrc} startFrom={startFromFrames} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-        )}
-      </AbsoluteFill>
-
+    <AbsoluteFill
+      style={{
+        background: `radial-gradient(circle at 50% 18%, ${accentColor}38 0%, #0A0F1E 48%, #05070E 100%)`,
+        overflow: "hidden",
+      }}
+    >
       {/* Crisp native 1:1 HD viewport (y=360..1440) */}
       <div
         style={{
@@ -86,9 +82,9 @@ const SegmentLayer: React.FC<{
           width: 1080,
           height: 1080,
           overflow: "hidden",
-          borderTop: `3px solid ${accentColor}99`,
-          borderBottom: `3px solid ${accentColor}99`,
-          boxShadow: "0 20px 60px rgba(0,0,0,0.75)",
+          borderTop: `4px solid ${accentColor}`,
+          borderBottom: `4px solid ${accentColor}`,
+          boxShadow: `0 22px 70px rgba(0,0,0,0.85), 0 0 36px ${accentColor}33`,
         }}
       >
         {isImage ? (

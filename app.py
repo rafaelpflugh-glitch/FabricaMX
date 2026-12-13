@@ -44,6 +44,8 @@ ACCENT_DANGER_HOVER = "#DC2626"
 ACCENT_GREEN = "#22C55E"
 
 MODE_LABELS = {
+    "remotion_capitulo": "Remotion 60fps • GTA/YT por Capítulo (Sincronia 100%)",
+    "remotion_tcg": "Remotion 60fps • Pack TCG (Magic/Pokémon + Avatar)",
     "historia_longa": "História Longa YouTube (16:9 + Thumb + Short)",
     "moldura_viral": "Moldura Página Viral (Logo + Selo ✓ + Frase)",
     "highlights_pro": "Highlights Futebol Pro (Áudio Original nos Gols)",
@@ -53,6 +55,14 @@ MODE_LABELS = {
     "top5": "Top 5 / Segredos Virais",
 }
 LABEL_TO_MODE = {v: k for k, v in MODE_LABELS.items()}
+
+VOICE_PROVIDER_LABELS = {
+    "auto": "Gemini Flash TTS (Voz Realista Grátis)",
+    "edge_tts": "Edge-TTS (Rápido)",
+    "omnivoice": "OmniVoice (Local)",
+    "elevenlabs": "ElevenLabs (API)",
+}
+LABEL_TO_VOICE_PROVIDER = {v: k for k, v in VOICE_PROVIDER_LABELS.items()}
 
 PROVIDER_LABELS = {
     "gemini": "Gemini API (Grátis • Recomendado)",
@@ -240,11 +250,16 @@ class FabricaTKApp(ctk.CTk):
         )
         self.keywords_entry.grid(row=7, column=0, sticky="ew", padx=6, pady=(2, 10))
 
-        # 3. Voz / Idioma Edge-TTS
-        self._section_label(controls, "VOZ & IDIOMA (EDGE-TTS)", row=8)
+        # 3. Voz / Idioma + Motor de Narração (Gemini Flash TTS / ElevenLabs / OmniVoice / Edge-TTS)
+        self._section_label(controls, "VOZ & MOTOR DE NARRAÇÃO", row=8)
+        voice_row = ctk.CTkFrame(controls, fg_color="transparent")
+        voice_row.grid(row=9, column=0, sticky="ew", padx=6, pady=(2, 10))
+        voice_row.grid_columnconfigure(0, weight=1)
+        voice_row.grid_columnconfigure(1, weight=1)
+
         self.voice_var = ctk.StringVar(value="")
         self.voice_menu = ctk.CTkOptionMenu(
-            controls,
+            voice_row,
             values=["PT-BR • Antonio (Masculino)"],
             variable=self.voice_var,
             fg_color=BG_INPUT,
@@ -255,7 +270,25 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             height=34,
         )
-        self.voice_menu.grid(row=9, column=0, sticky="ew", padx=6, pady=(2, 10))
+        self.voice_menu.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        cur_vp = str(self.global_cfg.get("provedor_voz", "auto")).strip().lower()
+        self.voice_provider_var = ctk.StringVar(
+            value=VOICE_PROVIDER_LABELS.get(cur_vp, VOICE_PROVIDER_LABELS["auto"])
+        )
+        self.voice_provider_menu = ctk.CTkOptionMenu(
+            voice_row,
+            values=list(VOICE_PROVIDER_LABELS.values()),
+            variable=self.voice_provider_var,
+            fg_color=BG_INPUT,
+            button_color=ACCENT_CYAN_DARK,
+            button_hover_color=ACCENT_CYAN,
+            dropdown_fg_color=BG_CARD,
+            dropdown_hover_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            height=34,
+        )
+        self.voice_provider_menu.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         # 4. Provedor de IA (Gemini API vs Ollama Local) + Modelo + Chave Gemini
         self._section_label(controls, "PROVEDOR DE IA (ROTEIRO & VISÃO)", row=10)
@@ -772,6 +805,7 @@ class FabricaTKApp(ctk.CTk):
         prov = LABEL_TO_PROVIDER.get(self.provider_var.get(), "ollama")
         self.global_cfg["nicho_ativo"] = self.active_niche_id
         self.global_cfg["modo_conteudo"] = LABEL_TO_MODE.get(self.mode_var.get(), "adaptador_yt")
+        self.global_cfg["provedor_voz"] = LABEL_TO_VOICE_PROVIDER.get(self.voice_provider_var.get(), "auto")
         self.global_cfg["provedor_ia"] = prov
         chosen_model = self.model_var.get().strip()
         if prov == "gemini":

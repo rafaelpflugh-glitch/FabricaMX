@@ -79,7 +79,7 @@ export const KineticCaptions: React.FC<Props> = ({
         justifyContent: "center",
         alignItems: "center",
         flexWrap: "wrap",
-        gap: 14,
+        gap: 22,
         pointerEvents: "none",
       }}
     >

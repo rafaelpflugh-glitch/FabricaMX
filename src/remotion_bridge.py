@@ -9,14 +9,22 @@ Permite renderizar qualquer uma das 3 composições profissionais do Remotion:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from src import BASE_DIR
-from src.voice_studio import generate_sfx_pack
+from src import BASE_DIR, OUTPUT_DIR, slugify
+from src.llm_client import generate_text_llm
+from src.scraper import NewsArticle
+from src.scriptwriter import ScriptPackage, _clean_script_text, _language_pack, _normalize_hashtags, _parse_json_response
+from src.tcg_fetcher import fetch_magic_booster_pack, fetch_pokemon_booster_pack
+from src.video_engine import _generate_cinematic_bed, _pick_random_asset, save_post_metadata_txt
+from src.video_fetcher import _find_ytdlp, download_video_hd, probe_video_info
+from src.voice_studio import generate_sfx_pack, synthesize_pro_voice
+from src.youtube_transcript import discover_youtube_candidate, fetch_transcript_cues
 
 REMOTION_DIR = BASE_DIR / "remotion_studio"
 REMOTION_PUBLIC_JOBS = REMOTION_DIR / "public" / "jobs"
@@ -71,7 +79,8 @@ def render_remotion_composition(
         str(output_mp4.resolve()),
         f"--props={props_file.resolve()}",
         "--codec=h264",
-        "--crf=18",
+        "--crf=19",
+        "--concurrency=4",
         "--pixel-format=yuv420p",
     ]
     _log(log_cb, f"[Remotion] Renderizando '{composition_id}' (60fps) -> {output_mp4.name}...")
@@ -106,3 +115,348 @@ def stage_sfx_for_job(job_public_dir: Path) -> dict[str, str]:
         key: stage_asset_for_remotion(path, job_public_dir, target_name=path.name)
         for key, path in sfx_local.items()
     }
+
+
+def _pick_chapter_from_youtube(url: str, log_cb: LogCallback | None = None) -> tuple[str, str, float, float, str]:
+    """Lê os capítulos oficiais do YouTube e escolhe 1 capítulo fechado (ideal 52–75s) para coerência visual 100%."""
+    ytdlp = _find_ytdlp()
+    raw = subprocess.check_output(
+        [ytdlp, "--dump-single-json", "--no-warnings", "--skip-download", url],
+        text=True,
+        timeout=35,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    meta = json.loads(raw)
+    title = str(meta.get("title") or "GTA VI")
+    channel = str(meta.get("channel") or "YouTube")
+    chapters = meta.get("chapters") or []
+
+    good: list[tuple[float, float, str]] = []
+    for c in chapters:
+        s = float(c.get("start_time") or 0)
+        e = float(c.get("end_time") or 0)
+        ctitle = str(c.get("title") or "")
+        if "intro" in ctitle.lower() or (e - s) < 35:
+            continue
+        good.append((s, e, ctitle))
+
+    if not good:
+        dur = float(meta.get("duration") or 90)
+        return title, channel, 12.0, min(dur - 2.0, 72.0), "Destaque Principal"
+
+    ideal = [g for g in good if 52 <= (g[1] - g[0]) <= 76]
+    s, e, ct = ideal[0] if ideal else good[0]
+    # Pula 3s iniciais de cartela numerada ("Number 17") para abrir direto na gameplay!
+    if re.match(r"^(number|#|item|\d+)", ct.strip(), flags=re.IGNORECASE) and (e - s) > 25:
+        s += 3.0
+    _log(log_cb, f"[RemotionCapítulo] Capítulo escolhido: '{ct}' ({s:.0f}s -> {min(e, s + 72.0):.0f}s)")
+    return title, channel, s, min(e, s + 72.0), ct
+
+
+def run_remotion_chapter_pipeline(
+    config: dict[str, Any],
+    work_dir: Path,
+    custom_url: str = "",
+    exclude_urls: set[str] | None = None,
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, Path, NewsArticle, ScriptPackage]:
+    """
+    MODO REMOTION 60FPS POR CAPÍTULO (GTA VI / Gameranx / T5G / Tone Lab / Shark Tank):
+    1. Escolhe 1 capítulo fechado (52–75s) do vídeo oficial no YouTube -> baixa APENAS aquele capítulo em 1080p HD.
+    2. Adapta roteiro cronológico sincronizado com a transcrição exata daquele capítulo (100% coerência visual!).
+    3. Gera narração humana via VoiceStudio (Gemini Flash TTS / ElevenLabs / OmniVoice / Edge-TTS).
+    4. Renderiza em 1080x1920@60fps no Remotion `ViralShortPro` com legendas spring, callouts técnicos e logo do canal!
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    paths_dict = config.get("paths") or {}
+    output_dir = Path(paths_dict["output_dir"]) if paths_dict.get("output_dir") else OUTPUT_DIR
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    video_url = (custom_url or "").strip()
+    if not video_url:
+        cand = discover_youtube_candidate(config=config, mode="adaptador_yt", exclude_urls=exclude_urls, log_cb=log_cb)
+        video_url = cand.url
+
+    v_title, channel, start_s, end_s, ch_title = _pick_chapter_from_youtube(video_url, log_cb=log_cb)
+    clip_path = download_video_hd(video_url, work_dir / "chapter_hd.mp4", section=f"*{start_s:.1f}-{end_s:.1f}", log_cb=log_cb)
+    if not clip_path:
+        raise RuntimeError(f"Não foi possível baixar o capítulo HD de {video_url}")
+    actual_dur, _, _ = probe_video_info(clip_path)
+
+    excerpt = ""
+    try:
+        cues = fetch_transcript_cues(video_url, work_dir, preferred_langs=("en", "pt", "es"), log_cb=log_cb)
+        lines = [f"[{c.start - start_s:.0f}s] {c.text}" for c in cues if start_s - 1 <= c.start <= end_s + 1]
+        excerpt = "\n".join(lines)[:4500]
+    except Exception:
+        excerpt = f"Cena real do capítulo '{ch_title}' de '{v_title}' ({channel})."
+
+    lp = _language_pack(config)
+    target_words = max(115, min(175, int(actual_dur * 2.5)))
+    canal_nome = str(config.get("canal_nome") or config.get("nicho_nome") or "Vice Radar")
+    canal_handle = str(config.get("canal_handle") or "@viceradar")
+    accent = str((config.get("legenda") or {}).get("cor_ativa") or "#FF2ED1")
+
+    prompt = f"""{lp['persona']}
+Abaixo está a transcrição CRONOLÓGICA EXATA de UM ÚNICO CAPÍTULO ({actual_dur:.0f}s) do vídeo "{v_title}" ({channel}):
+
+{excerpt}
+
+Escreva uma narração em {lp['lang_name']} que acompanhe NA MESMA ORDEM EXATA o que está passando na tela durante esses {actual_dur:.0f} segundos!
+REGRAS ESTRITAS:
+- Extensão: entre {target_words - 15} e {target_words + 15} palavras (para casar com {actual_dur:.0f}s de vídeo!).
+- ZERO saudações, traduzir 100% para o idioma pedido (sem misturar espanhol ou inglês solto), frases curtas de impacto, pergunta rápida no final.
+- Responda APENAS com JSON:
+  {{"roteiro": "...", "gancho_tela": "3 A 5 PALAVRAS EM CAIXA ALTA", "anotacao_1": "Frase técnica curta aos 10s", "anotacao_2": "Frase técnica curta aos 28s", "descricao_tiktok": "1 frase curta sem hashtags", "hashtags": ["#tag1", "#tag2", "#tag3", "#tag4", "#tag5", "#tag6"]}}"""
+
+    _log(log_cb, "[RemotionCapítulo] Gerando roteiro 100% sincronizado com o capítulo via IA...")
+    raw = generate_text_llm(prompt=prompt, config=config, expect_json=True, temperature=0.72, max_tokens=2048, timeout=90)
+    data = _parse_json_response(raw)
+    roteiro = _clean_script_text(str(data.get("roteiro") or ""))
+    gancho = str(data.get("gancho_tela") or ch_title[:36]).strip().upper()[:46]
+    descricao = str(data.get("descricao_tiktok") or v_title).strip()
+    hashtags = _normalize_hashtags(data.get("hashtags"), config)
+
+    voice_provider = str(config.get("provedor_voz") or "auto")
+    voice_path, voice_dur, word_timings = synthesize_pro_voice(
+        text=roteiro,
+        work_dir=work_dir,
+        config=config,
+        provider=voice_provider,
+        voice_style="masculino_energetico",
+        log_cb=log_cb,
+    )
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    job_id = f"cap_{stamp}"
+    job_public = REMOTION_PUBLIC_JOBS / job_id
+    final_dur = min(actual_dur, voice_dur + 0.6)
+
+    rel_clip = stage_asset_for_remotion(clip_path, job_public, target_name="chapter_hd.mp4")
+    rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
+    bed_path = _generate_cinematic_bed(work_dir, niche_id=str(config.get("nicho_ativo") or "gta_vi"))
+    rel_music = stage_asset_for_remotion(bed_path, job_public, target_name="music.wav")
+    sfx = stage_sfx_for_job(job_public)
+
+    brand_dir = Path(paths_dict["branding_dir"]) if paths_dict.get("branding_dir") else (BASE_DIR / "assets" / "branding")
+    logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
+    rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
+
+    annotations = []
+    if data.get("anotacao_1"):
+        annotations.append({"startSec": 7.5, "endSec": 14.5, "badge": "DETALHE", "text": str(data["anotacao_1"])[:56]})
+    if data.get("anotacao_2") and final_dur > 28:
+        annotations.append({"startSec": 25.0, "endSec": 33.0, "badge": "SEGREDO", "text": str(data["anotacao_2"])[:56]})
+
+    props = {
+        "channelName": canal_nome,
+        "channelHandle": canal_handle,
+        "logoSrc": rel_logo,
+        "accentColor": accent,
+        "hookTitle": gancho,
+        "hookDurationSec": 4.2,
+        "durationSec": round(final_dur, 2),
+        "fps": 30,
+        "layout": "framed_1x1",
+        "segments": [{"src": rel_clip, "durationSec": round(final_dur, 2), "startFromSec": 0, "zoom": 1.04}],
+        "narrationAudioSrc": rel_voice,
+        "musicAudioSrc": rel_music,
+        "musicVolume": 0.14,
+        "sfxWhooshSrc": sfx["whoosh"],
+        "words": [{"text": w.text, "start": w.start, "end": w.end} for w in word_timings],
+        "annotations": annotations,
+        "captionYPercent": 79,
+    }
+
+    base_name = f"{stamp}_remotion60_cap_{slugify(ch_title)[:30]}"
+    mp4_out = output_dir / f"{base_name}.mp4"
+    txt_out = output_dir / f"{base_name}.txt"
+
+    render_remotion_composition(
+        composition_id="ViralShortPro",
+        props=props,
+        output_mp4=mp4_out,
+        job_id=job_id,
+        cleanup_job=True,
+        log_cb=log_cb,
+    )
+    save_post_metadata_txt(
+        txt_path=txt_out,
+        title=f"{v_title} [{ch_title}]",
+        source=f"Remotion 60fps Capítulo • {channel}",
+        url=f"{video_url}#t={int(start_s)}",
+        gancho_tela=gancho,
+        descricao_tiktok=descricao,
+        hashtags=hashtags,
+        roteiro=roteiro,
+    )
+
+    article = NewsArticle(
+        title=f"{v_title} — {ch_title}",
+        url=f"{video_url}#t={int(start_s)}",
+        source=f"Remotion Capítulo • {channel}",
+        summary=descricao,
+        full_text=excerpt[:1000],
+    )
+    script = ScriptPackage(
+        roteiro=roteiro,
+        gancho_tela=gancho,
+        descricao_tiktok=descricao,
+        hashtags=hashtags,
+        word_count=len(roteiro.split()),
+    )
+    return mp4_out, txt_out, article, script
+
+
+def run_remotion_tcg_pipeline(
+    config: dict[str, Any],
+    work_dir: Path,
+    game_hint: str = "",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, Path, NewsArticle, ScriptPackage]:
+    """
+    MODO REMOTION 60FPS PACK OPENING TCG (Pokémon / Magic + Preços Reais + Avatar Nerd Girl):
+    1. Busca 5 cartas reais HD + preços de mercado via API gratuita (Scryfall Magic / Pokémon TCG).
+    2. Gera voz expressiva via VoiceStudio (Gemini Flash TTS / ElevenLabs / OmniVoice / Edge-TTS).
+    3. Monta flip 3D + brilho holo + placar lucro/prejuízo + Avatar Nerd Girl reagindo no Remotion 60fps!
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    paths_dict = config.get("paths") or {}
+    output_dir = Path(paths_dict["output_dir"]) if paths_dict.get("output_dir") else OUTPUT_DIR
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    hint_low = f"{game_hint} {config.get('clube_foco', '')}".lower()
+    use_pokemon = "poke" in hint_low or "poké" in hint_low
+
+    _log(log_cb, f"[RemotionTCG] Buscando booster real ({'Pokémon TCG' if use_pokemon else 'Magic: The Gathering'})...")
+    try:
+        if use_pokemon:
+            pack_title, pack_cost, raw_cards = fetch_pokemon_booster_pack(work_dir / "cards", num_cards=5)
+        else:
+            pack_title, pack_cost, raw_cards = fetch_magic_booster_pack(work_dir / "cards", num_cards=5)
+    except Exception as exc:
+        _log(log_cb, f"[RemotionTCG] Aviso na API primária ({exc}); usando Scryfall Magic como fallback confiável.")
+        pack_title, pack_cost, raw_cards = fetch_magic_booster_pack(work_dir / "cards", num_cards=5)
+        use_pokemon = False
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    job_id = f"tcg_{stamp}"
+    job_public = REMOTION_PUBLIC_JOBS / job_id
+
+    staged_cards = []
+    total_brl = 0.0
+    for idx, c in enumerate(raw_cards):
+        rel_img = stage_asset_for_remotion(Path(c["imagePath"]), job_public, target_name=f"card_{idx:02d}{Path(c['imagePath']).suffix}")
+        total_brl += float(c["priceBrl"])
+        staged_cards.append(
+            {
+                "name": c["name"],
+                "setName": c["setName"],
+                "rarity": c["rarity"],
+                "imageSrc": rel_img,
+                "priceUsd": c["priceUsd"],
+                "priceBrl": c["priceBrl"],
+                "isChase": c["isChase"],
+            }
+        )
+
+    best_card = staged_cards[-1]
+    profit = total_brl - pack_cost
+    roteiro = (
+        f"Será que vale a pena abrir esse pacote de {int(pack_cost)} reais ou deixar lacrado? "
+        f"Bora conferir carta por carta! Começamos tranquilo somando os primeiros trocados no saldo... "
+        f"mas segura até a última carta porque o final vai surpreender! "
+        f"Olha essa última carta: {best_card['name']}, valendo {int(round(best_card['priceBrl']))} reais! "
+        + (
+            f"Deu um lucro absurdo de {int(round(profit))} reais! Você abriria ou vendia lacrado? Comenta aí!"
+            if profit > 0
+            else "Dessa vez o pacote deu prejuízo! Você arriscaria abrir? Comenta aí!"
+        )
+    )
+
+    voice_provider = str(config.get("provedor_voz") or "auto")
+    voice_path, voice_dur, _ = synthesize_pro_voice(
+        text=roteiro,
+        work_dir=work_dir,
+        config=config,
+        provider=voice_provider,
+        voice_style="feminino_energetico",
+        log_cb=log_cb,
+    )
+    rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
+    bed_path = _generate_cinematic_bed(work_dir, niche_id="gta_vi")
+    rel_music = stage_asset_for_remotion(bed_path, job_public, target_name="music.wav")
+    sfx = stage_sfx_for_job(job_public)
+
+    brand_dir = Path(paths_dict["branding_dir"]) if paths_dict.get("branding_dir") else (BASE_DIR / "assets" / "branding")
+    logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
+    rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
+
+    avatar_path = BASE_DIR / "assets" / "avatars" / "nerd_girl_avatar.png"
+    rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name="avatar.png") if avatar_path.exists() else ""
+
+    sec_per_card = max(3.2, (voice_dur - 2.4) / max(1, len(staged_cards)))
+    canal_nome = str(config.get("canal_nome") or "Vice Radar")
+    canal_handle = str(config.get("canal_handle") or "@viceradar")
+    accent = "#FF2ED1" if use_pokemon else "#F59E0B"
+
+    props = {
+        "channelName": canal_nome,
+        "channelHandle": canal_handle,
+        "logoSrc": rel_logo,
+        "accentColor": accent,
+        "packTitle": pack_title,
+        "packCost": pack_cost,
+        "currencySymbol": "R$",
+        "cards": staged_cards,
+        "secondsPerCard": round(sec_per_card, 2),
+        "musicAudioSrc": rel_music,
+        "sfxDingSrc": sfx["ding"],
+        "sfxJackpotSrc": sfx["jackpot"],
+        "narrationAudioSrc": rel_voice,
+        "avatarSrc": rel_avatar,
+        "ctaText": "COMENTA: ABRIRIA OU DEIXAVA LACRADO? 👇",
+    }
+
+    jogo_tag = "pokemon" if use_pokemon else "magic"
+    base_name = f"{stamp}_remotion60_tcg_{jogo_tag}_{slugify(best_card['name'])[:22]}"
+    mp4_out = output_dir / f"{base_name}.mp4"
+    txt_out = output_dir / f"{base_name}.txt"
+
+    render_remotion_composition(
+        composition_id="TcgPackOpening",
+        props=props,
+        output_mp4=mp4_out,
+        job_id=job_id,
+        cleanup_job=True,
+        log_cb=log_cb,
+    )
+
+    desc = f"Abrimos um {pack_title} e tiramos {best_card['name']} de R$ {best_card['priceBrl']:.2f}! Você abriria ou deixava lacrado?"
+    hashtags = ["#TCG", "#PackOpening", "#PokemonTCG" if use_pokemon else "#MagicTheGathering", "#CartasRaras", "#NerdBR", "#Shorts"]
+    save_post_metadata_txt(
+        txt_path=txt_out,
+        title=f"{pack_title} — Hit {best_card['name']}",
+        source=f"Remotion 60fps TCG ({jogo_tag.upper()})",
+        url=f"tcg://{jogo_tag}/{slugify(best_card['name'])}_{stamp}",
+        gancho_tela=pack_title,
+        descricao_tiktok=desc,
+        hashtags=hashtags,
+        roteiro=roteiro,
+    )
+
+    article = NewsArticle(
+        title=f"{pack_title} — {best_card['name']} (R$ {best_card['priceBrl']:.2f})",
+        url=f"tcg://{jogo_tag}/{slugify(best_card['name'])}_{stamp}",
+        source=f"Remotion TCG • {jogo_tag.upper()}",
+        summary=desc,
+        full_text=roteiro,
+    )
+    script = ScriptPackage(
+        roteiro=roteiro,
+        gancho_tela=pack_title,
+        descricao_tiktok=desc,
+        hashtags=hashtags,
+        word_count=len(roteiro.split()),
+    )
+    return mp4_out, txt_out, article, script

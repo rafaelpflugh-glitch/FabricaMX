@@ -63,6 +63,8 @@ def pick_best_chapter(url: str, target_chapter_idx: int | None = None) -> tuple[
         # Prioriza capítulo entre 55s e 72s (ideal para monetizar Short / TikTok!)
         ideal = [g for g in good if 52 <= (g[1] - g[0]) <= 75]
         s, e, ct = ideal[0] if ideal else good[0]
+    if ct.strip().lower().startswith(("number", "#")) and (e - s) > 25:
+        s += 3.0
     return title, channel, s, min(e, s + 72.0), ct
 
 
@@ -151,7 +153,7 @@ REGRAS:
         "hookTitle": gancho,
         "hookDurationSec": 4.2,
         "durationSec": round(final_dur, 2),
-        "fps": 60,
+        "fps": 30,
         "layout": "framed_1x1",
         "segments": [{"src": rel_clip, "durationSec": round(final_dur, 2), "startFromSec": 0, "zoom": 1.04}],
         "narrationAudioSrc": rel_voice,

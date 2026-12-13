@@ -309,6 +309,31 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
         </Sequence>
       ))}
 
+      {/* Corner Nerd Girl Virtual Presenter Avatar (pulsa com reação quando sai lucro/hit!) */}
+      {props.avatarSrc && (
+        <div
+          style={{
+            position: "absolute",
+            left: 52,
+            bottom: 175,
+            width: 245,
+            height: 245,
+            borderRadius: "50%",
+            overflow: "hidden",
+            border: `6px solid ${isProfit ? "#FACC15" : props.accentColor}`,
+            boxShadow: isProfit
+              ? "0 14px 44px rgba(250,204,21,0.65)"
+              : `0 14px 36px rgba(0,0,0,0.75), 0 0 22px ${props.accentColor}55`,
+            transform: `scale(${isProfit ? 1.06 : 1.0})`,
+          }}
+        >
+          <Img
+            src={resolveSrc(props.avatarSrc)}
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+        </div>
+      )}
+
       {/* Bottom CTA */}
       <div
         style={{
