@@ -1,0 +1,148 @@
+"""Buscador gratuito de cartas oficiais HD + preços reais de mercado (Magic: Scryfall API e Pokémon TCG API).
+
+Permite gerar Shorts de Pack Opening (estilo ShortPocketMonster) com 100% de precisão visual,
+preços reais atualizados e ZERO custo de IA para buscar imagens!
+"""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Any
+
+import requests
+
+HEADERS = {"User-Agent": "FabricaTK-Studio/1.0 (https://github.com/rafaelpflugh-glitch/FabricaMX)"}
+USD_TO_BRL = 5.75
+
+
+def fetch_magic_booster_pack(
+    out_dir: Path,
+    num_cards: int = 5,
+    set_query: str = "set:fdn OR set:blb OR set:mh3",
+) -> tuple[str, float, list[dict[str, Any]]]:
+    """
+    Puxa um booster pack realista de Magic: The Gathering via Scryfall API (100% grátis, sem chave!).
+    Retorna: (titulo_pack, custo_brl, lista_de_cartas_com_imagem_local_e_preco).
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # 1) Busca cartas comuns/incomuns + 1 hit raro/mítico caro para dar o clímax do pack!
+    common_url = "https://api.scryfall.com/cards/search"
+    r_low = requests.get(
+        common_url,
+        params={"q": f"({set_query}) (r:c OR r:u) usd>=0.15 has:image", "order": "random"},
+        headers=HEADERS,
+        timeout=20,
+    )
+    r_hit = requests.get(
+        common_url,
+        params={"q": f"({set_query}) (r:m OR r:r) usd>=12 has:image", "order": "usd", "dir": "desc"},
+        headers=HEADERS,
+        timeout=20,
+    )
+
+    low_pool = (r_low.json().get("data") or []) if r_low.status_code == 200 else []
+    hit_pool = (r_hit.json().get("data") or []) if r_hit.status_code == 200 else []
+    if not low_pool or not hit_pool:
+        raise RuntimeError("Scryfall API não retornou cartas suficientes para montar o booster.")
+
+    random.shuffle(low_pool)
+    chosen_raw = low_pool[: max(1, num_cards - 1)]
+    chase = random.choice(hit_pool[: min(18, len(hit_pool))])
+    chosen_raw.append(chase)
+
+    cards: list[dict[str, Any]] = []
+    for idx, c in enumerate(chosen_raw):
+        uris = c.get("image_uris") or ((c.get("card_faces") or [{}])[0].get("image_uris") or {})
+        img_url = uris.get("large") or uris.get("normal") or ""
+        if not img_url:
+            continue
+        img_path = out_dir / f"card_{idx:02d}.jpg"
+        resp = requests.get(img_url, headers=HEADERS, timeout=20)
+        if resp.status_code != 200:
+            continue
+        img_path.write_bytes(resp.content)
+
+        prices = c.get("prices") or {}
+        usd = float(prices.get("usd") or prices.get("usd_foil") or 0.50)
+        brl = round(usd * USD_TO_BRL, 2)
+        cards.append(
+            {
+                "name": str(c.get("name") or "Mystery Card"),
+                "setName": str(c.get("set_name") or "Magic: The Gathering"),
+                "rarity": str(c.get("rarity") or "rare").upper(),
+                "imagePath": img_path,
+                "priceUsd": round(usd, 2),
+                "priceBrl": brl,
+                "isChase": idx == len(chosen_raw) - 1 and usd >= 10.0,
+            }
+        )
+
+    pack_title = f"BOOSTER MAGIC: {cards[-1]['setName'][:24].upper()}" if cards else "BOOSTER MAGIC: THE GATHERING"
+    return pack_title, 42.00, cards
+
+
+def fetch_pokemon_booster_pack(
+    out_dir: Path,
+    num_cards: int = 5,
+) -> tuple[str, float, list[dict[str, Any]]]:
+    """
+    Puxa um booster pack realista de Pokémon TCG via pokemontcg.io API (grátis, sem chave!).
+    Retorna: (titulo_pack, custo_brl, lista_de_cartas_com_imagem_local_e_preco).
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base = "https://api.pokemontcg.io/v2/cards"
+    r_low = requests.get(
+        base,
+        params={"q": "supertype:Pokémon (rarity:Common OR rarity:Uncommon)", "pageSize": 25},
+        headers=HEADERS,
+        timeout=25,
+    )
+    r_hit = requests.get(
+        base,
+        params={"q": 'supertype:Pokémon (rarity:"Special Illustration Rare" OR rarity:"Hyper Rare" OR rarity:"Illustration Rare")', "pageSize": 25},
+        headers=HEADERS,
+        timeout=25,
+    )
+    low_pool = (r_low.json().get("data") or []) if r_low.status_code == 200 else []
+    hit_pool = (r_hit.json().get("data") or []) if r_hit.status_code == 200 else []
+    if not low_pool or not hit_pool:
+        raise RuntimeError("Pokémon TCG API indisponível no momento.")
+
+    random.shuffle(low_pool)
+    random.shuffle(hit_pool)
+    chosen_raw = low_pool[: max(1, num_cards - 1)] + [hit_pool[0]]
+
+    def _extract_poke_usd(c: dict[str, Any], is_chase: bool) -> float:
+        tp = (c.get("tcgplayer") or {}).get("prices") or {}
+        for k in ("holofoil", "reverseHolofoil", "normal", "1stEditionHolofoil"):
+            if k in tp and tp[k].get("market"):
+                return float(tp[k]["market"])
+        return 38.0 if is_chase else 0.45
+
+    cards: list[dict[str, Any]] = []
+    for idx, c in enumerate(chosen_raw):
+        img_url = (c.get("images") or {}).get("large") or (c.get("images") or {}).get("small") or ""
+        if not img_url:
+            continue
+        img_path = out_dir / f"poke_{idx:02d}.png"
+        resp = requests.get(img_url, headers=HEADERS, timeout=20)
+        if resp.status_code != 200:
+            continue
+        img_path.write_bytes(resp.content)
+        is_chase = idx == len(chosen_raw) - 1
+        usd = _extract_poke_usd(c, is_chase)
+        cards.append(
+            {
+                "name": str(c.get("name") or "Pokémon"),
+                "setName": str((c.get("set") or {}).get("name") or "Pokémon TCG"),
+                "rarity": str(c.get("rarity") or "RARE").upper(),
+                "imagePath": img_path,
+                "priceUsd": round(usd, 2),
+                "priceBrl": round(usd * USD_TO_BRL, 2),
+                "isChase": is_chase and usd >= 8.0,
+            }
+        )
+
+    pack_title = f"BOOSTER POKÉMON: {cards[-1]['setName'][:22].upper()}" if cards else "BOOSTER POKÉMON TCG"
+    return pack_title, 35.00, cards

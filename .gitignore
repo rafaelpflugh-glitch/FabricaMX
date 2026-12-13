@@ -31,3 +31,8 @@ nichos/*/history.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Remotion Studio (node_modules e staging temporário)
+remotion_studio/node_modules/
+remotion_studio/public/jobs/
+remotion_studio/out/

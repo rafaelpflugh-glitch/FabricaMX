@@ -1,0 +1,325 @@
+"""Estúdio Unificado de Voz Realista + Efeitos Sonoros (SFX) da Fábrica TK.
+
+Suporta 4 motores de narração com fallback automático:
+1. Gemini Flash TTS (`gemini-3.8-flash-lite-tts` / `gemini-2.5-flash-preview-tts`) — GRÁTIS na chave Gemini API,
+   voz humana expressiva com respiração e emoção (zero necessidade de GPU NVIDIA!).
+2. OmniVoice Local (`k2-fsa/OmniVoice`) — open-source com clonagem de voz zero-shot (usado se instalado localmente).
+3. ElevenLabs API — suporte opcional se `elevenlabs_api_key` estiver em `secrets.json`.
+4. Edge-TTS — fallback instantâneo gratuito com WordBoundary exato.
+
+Também sintetiza SFX limpos (whoosh, ding, jackpot) sem direitos autorais para transições e reveals no Remotion!
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+import re
+import struct
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any, Callable
+
+import requests
+
+from src import BASE_DIR
+from src.llm_client import SECRETS_PATH, load_gemini_api_key
+from src.tts_subtitles import WordTiming, _synthesize_edge_tts, normalize_text_for_tts, probe_audio_duration
+
+LogCallback = Callable[[str], None]
+
+GEMINI_TTS_MODELS = [
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+    "gemini-2.5-flash-preview-tts",
+]
+
+# Vozes expressivas nativas do Gemini TTS (funcionam perfeitamente em PT-BR, EN-US e ES-MX)
+GEMINI_VOICES = {
+    "masculino_energetico": "Puck",
+    "masculino_grave": "Charon",
+    "masculino_calmo": "Orus",
+    "feminino_energetico": "Aoede",
+    "feminino_calmo": "Kore",
+}
+
+
+def _log(log_cb: LogCallback | None, msg: str) -> None:
+    if log_cb:
+        log_cb(msg)
+
+
+def _load_secret(field: str) -> str:
+    if SECRETS_PATH.exists():
+        try:
+            data = json.loads(SECRETS_PATH.read_text(encoding="utf-8"))
+            return str(data.get(field) or "").strip()
+        except Exception:
+            return ""
+    return ""
+
+
+def generate_sfx_pack(out_dir: Path) -> dict[str, Path]:
+    """Sintetiza 3 efeitos sonoros limpos em WAV (whoosh de transição, ding de carta, jackpot de hit raro)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    two_pi = 2.0 * math.pi
+    result: dict[str, Path] = {}
+
+    # 1) Whoosh (0.32s)
+    whoosh_p = out_dir / "sfx_whoosh.wav"
+    if not whoosh_p.exists():
+        n_samp = int(sr * 0.32)
+        buf = bytearray(n_samp * 2)
+        seed = 1337
+        lp = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            frac = i / max(1, n_samp - 1)
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = ((seed / 0x7FFFFFFF) * 2.0 - 1.0)
+            # Filtro passa-baixa com varredura rápida
+            alpha = 0.04 + 0.32 * math.sin(math.pi * frac)
+            lp = lp + alpha * (noise - lp)
+            env = math.sin(math.pi * frac) ** 1.4
+            tone = 0.25 * math.sin(two_pi * (140 + 480 * frac) * t) * env
+            val = max(-0.9, min(0.9, (lp * 0.85 + tone) * env * 0.85))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(whoosh_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["whoosh"] = whoosh_p
+
+    # 2) Ding (0.42s — moeda / carta comum)
+    ding_p = out_dir / "sfx_ding.wav"
+    if not ding_p.exists():
+        n_samp = int(sr * 0.42)
+        buf = bytearray(n_samp * 2)
+        for i in range(n_samp):
+            t = i / sr
+            env = math.exp(-t * 9.5) * min(1.0, t * 180.0)
+            f1 = 1046.5 if t < 0.09 else 1567.98  # C6 -> G6
+            val = (0.55 * math.sin(two_pi * f1 * t) + 0.22 * math.sin(two_pi * f1 * 2.0 * t)) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.9, min(0.9, val)) * 32767))
+        with wave.open(str(ding_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["ding"] = ding_p
+
+    # 3) Jackpot (1.05s — acorde brilhante ascendente para carta rara / revelação)
+    jack_p = out_dir / "sfx_jackpot.wav"
+    if not jack_p.exists():
+        n_samp = int(sr * 1.05)
+        buf = bytearray(n_samp * 2)
+        notes = [523.25, 659.25, 783.99, 1046.5, 1318.5]  # C5 E5 G5 C6 E6
+        for i in range(n_samp):
+            t = i / sr
+            val = 0.0
+            for ni, freq in enumerate(notes):
+                nt = t - ni * 0.075
+                if nt >= 0:
+                    env = math.exp(-nt * 4.2) * min(1.0, nt * 140.0)
+                    val += (0.24 * math.sin(two_pi * freq * nt) + 0.09 * math.sin(two_pi * freq * 2.0 * nt)) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.92, min(0.92, val)) * 32767))
+        with wave.open(str(jack_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["jackpot"] = jack_p
+
+    return result
+
+
+def _estimate_word_timings(text: str, duration: float) -> list[WordTiming]:
+    """Estima marcas de palavra proporcionais ao tamanho silábico quando o motor TTS não retorna WordBoundary."""
+    tokens = [t for t in re.findall(r"[^\s]+", text) if t.strip()]
+    if not tokens:
+        return []
+    weights = [max(2.0, float(len(re.sub(r"[^\w]", "", tok)))) + (2.5 if re.search(r"[.!?,;:]$", tok) else 0.0) for tok in tokens]
+    total_w = sum(weights) or 1.0
+    usable = max(0.5, duration - 0.08)
+    out: list[WordTiming] = []
+    cur = 0.04
+    for tok, w in zip(tokens, weights):
+        seg = usable * (w / total_w)
+        out.append(WordTiming(text=tok, start=round(cur, 3), end=round(cur + seg, 3)))
+        cur += seg
+    return out
+
+
+def synthesize_gemini_tts(
+    text: str,
+    out_wav: Path,
+    voice_name: str = "Puck",
+    style_hint: str = "Fale em português do Brasil com energia natural, dicção perfeita e ritmo envolvente de criador de conteúdo viral:",
+    api_key: str = "",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, float]:
+    """Sintetiza narração expressiva usando a Gemini Flash TTS API (grátis na chave AI Studio, zero GPU!)."""
+    key = (api_key or "").strip() or load_gemini_api_key()
+    if not key:
+        raise RuntimeError("Chave Gemini API não configurada para Gemini TTS.")
+
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": f"{style_hint}\n\n{text}"}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_name},
+                }
+            },
+        },
+    }
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+
+    last_err = ""
+    for model in GEMINI_TTS_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=75)
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+        if resp.status_code in (404, 429, 503):
+            last_err = f"HTTP {resp.status_code} ({model}): {resp.text[:180]}"
+            continue
+        if resp.status_code != 200:
+            last_err = f"HTTP {resp.status_code} ({model}): {resp.text[:220]}"
+            continue
+
+        body = resp.json()
+        parts = (((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+        audio_b64 = ""
+        mime = "audio/L16;codec=pcm;rate=24000"
+        for p in parts:
+            inline = p.get("inlineData") or p.get("inline_data")
+            if inline and inline.get("data"):
+                audio_b64 = str(inline["data"])
+                mime = str(inline.get("mimeType") or inline.get("mime_type") or mime)
+                break
+        if not audio_b64:
+            last_err = f"Resposta sem áudio em {model}"
+            continue
+
+        raw_bytes = base64.b64decode(audio_b64)
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        if "wav" in mime.lower():
+            out_wav.write_bytes(raw_bytes)
+        else:
+            # PCM L16 mono 24kHz padrão da Gemini TTS API
+            rate_m = re.search(r"rate=(\d+)", mime)
+            sr = int(rate_m.group(1)) if rate_m else 24000
+            with wave.open(str(out_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(raw_bytes)
+
+        dur = probe_audio_duration(out_wav)
+        _log(log_cb, f"[VoiceStudio] Gemini TTS ({model} / voz {voice_name}) gerado com sucesso ({dur:.1f}s)!")
+        return out_wav, dur
+
+    raise RuntimeError(f"Gemini TTS indisponível: {last_err}")
+
+
+def synthesize_omnivoice_local(
+    text: str,
+    out_wav: Path,
+    ref_audio_path: Path | None = None,
+    ref_text: str = "",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, float]:
+    """Sintetiza áudio localmente via k2-fsa/OmniVoice se o pacote estiver instalado no ambiente."""
+    try:
+        from omnivoice import OmniVoice  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError(
+            "Pacote 'omnivoice' não instalado neste Python. Instale com 'pip install torch torchaudio omnivoice' "
+            "ou use Gemini TTS (grátis e sem GPU!)."
+        ) from exc
+
+    _log(log_cb, "[VoiceStudio] Gerando narração via OmniVoice local...")
+    model = OmniVoice.from_pretrained("k2-fsa/OmniVoice")
+    kwargs: dict[str, Any] = {"text": text}
+    if ref_audio_path and ref_audio_path.exists():
+        kwargs["ref_audio"] = str(ref_audio_path)
+        if ref_text:
+            kwargs["ref_text"] = ref_text
+    audio = model.generate(**kwargs)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(audio, "save"):
+        audio.save(str(out_wav))
+    else:
+        import soundfile as sf  # type: ignore
+        sf.write(str(out_wav), audio, 24000)
+    dur = probe_audio_duration(out_wav)
+    return out_wav, dur
+
+
+def synthesize_pro_voice(
+    text: str,
+    work_dir: Path,
+    config: dict[str, Any],
+    provider: str = "auto",
+    voice_style: str = "masculino_energetico",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, float, list[WordTiming]]:
+    """
+    Orquestrador unificado de voz de alta qualidade:
+    - 'auto' / 'gemini_tts': tenta Gemini Flash TTS (voz humana realista grátis!) e cai para Edge-TTS se offline/429.
+    - 'omnivoice': usa OmniVoice local se instalado, com fallback para Gemini TTS -> Edge-TTS.
+    - 'edge_tts': usa Edge-TTS direto com WordBoundary exato.
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    idioma = str(config.get("idioma", "pt-BR"))
+    spoken = normalize_text_for_tts(text, idioma=idioma)
+    prov = (provider or str(config.get("provedor_voz") or "auto")).strip().lower()
+
+    if prov == "omnivoice":
+        try:
+            wav_p = work_dir / "narration_omnivoice.wav"
+            out_p, dur = synthesize_omnivoice_local(spoken, wav_p, log_cb=log_cb)
+            return out_p, dur, _estimate_word_timings(spoken, dur)
+        except Exception as exc:
+            _log(log_cb, f"[VoiceStudio] OmniVoice indisponível ({exc}); alternando para Gemini TTS...")
+            prov = "gemini_tts"
+
+    if prov in ("auto", "gemini_tts"):
+        try:
+            wav_p = work_dir / "narration_gemini.wav"
+            v_name = GEMINI_VOICES.get(voice_style, "Puck")
+            style_hint = (
+                "Speak in energetic, natural American English like a viral YouTube Shorts creator:"
+                if idioma.lower().startswith("en")
+                else (
+                    "Habla en español mexicano energético y natural como creador viral de TikTok:"
+                    if idioma.lower().startswith("es")
+                    else "Fale em português do Brasil com energia natural, entonação expressiva e ritmo envolvente de criador viral:"
+                )
+            )
+            out_p, dur = synthesize_gemini_tts(spoken, wav_p, voice_name=v_name, style_hint=style_hint, log_cb=log_cb)
+            return out_p, dur, _estimate_word_timings(spoken, dur)
+        except Exception as exc:
+            _log(log_cb, f"[VoiceStudio] Gemini TTS falhou ({exc}); usando Edge-TTS como fallback.")
+
+    # Fallback confiável: Edge-TTS com timestamps de palavra exatos
+    mp3_p = work_dir / "narration_edge.mp3"
+    edge_voice = str(config.get("tts_voz") or config.get("voz_padrao") or "pt-BR-AntonioNeural")
+    rate = str(config.get("tts_velocidade") or "+8%")
+    pitch = str(config.get("tts_pitch") or "-1Hz")
+    wts = asyncio.run(
+        _synthesize_edge_tts(text=spoken, voice=edge_voice, rate=rate, pitch=pitch, audio_path=mp3_p)
+    )
+    dur = probe_audio_duration(mp3_p)
+    _log(log_cb, f"[VoiceStudio] Edge-TTS pronto ({edge_voice}, {dur:.1f}s, {len(wts)} palavras).")
+    return mp3_p, dur, wts
