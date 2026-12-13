@@ -9,6 +9,7 @@ import threading
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from tkinter import filedialog
 from typing import Any
 
 import customtkinter as ctk
@@ -48,6 +49,7 @@ ACCENT_DANGER_HOVER = "#DC2626"
 ACCENT_GREEN = "#22C55E"
 
 MODE_LABELS = {
+    "clonar_exemplo": "Clonar Vídeo Exemplo (Subir .MP4 ou Link -> Nossa Versão)",
     "remotion_capitulo": "Remotion 60fps • GTA/YT por Capítulo (Sincronia 100%)",
     "remotion_tcg": "Remotion 60fps • Pack TCG (Magic/Pokémon + Avatar)",
     "historia_longa": "História Longa YouTube (16:9 + Thumb + Short)",
@@ -402,16 +404,34 @@ class FabricaTKApp(ctk.CTk):
         self.batch_seg.grid(row=16, column=0, sticky="ew", padx=6, pady=(2, 12))
 
         # 6. Opções avançadas opcionais (100% automático se deixar em branco!)
-        self._section_label(controls, "LINK YOUTUBE / FRASE OU PLACAR (VAZIO = AUTO)", row=17)
+        self._section_label(controls, "VÍDEO EXEMPLO (.MP4) OU LINK YOUTUBE/TIKTOK", row=17)
+        vid_ref_row = ctk.CTkFrame(controls, fg_color="transparent")
+        vid_ref_row.grid(row=18, column=0, sticky="ew", padx=6, pady=(2, 6))
+        vid_ref_row.grid_columnconfigure(0, weight=1)
+
         self.custom_video_entry = ctk.CTkEntry(
-            controls,
-            placeholder_text="URL YouTube/Shorts (ou deixe vazio p/ baixar sozinho)",
+            vid_ref_row,
+            placeholder_text="Cole URL (YT/Shorts/TikTok) ou clique em 'Subir Vídeo'",
             fg_color=BG_INPUT,
             border_color=BORDER_SUBTLE,
             text_color=TEXT_PRIMARY,
             height=32,
         )
-        self.custom_video_entry.grid(row=18, column=0, sticky="ew", padx=6, pady=(2, 6))
+        self.custom_video_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        ctk.CTkButton(
+            vid_ref_row,
+            text="📂 Subir",
+            width=74,
+            height=32,
+            fg_color=BG_CARD,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=ACCENT_CYAN_DARK,
+            text_color=ACCENT_CYAN,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._pick_reference_video,
+        ).grid(row=0, column=1)
 
         self.placar_entry = ctk.CTkEntry(
             controls,
@@ -1192,6 +1212,20 @@ class FabricaTKApp(ctk.CTk):
 
     def _open_avatars_folder(self) -> None:
         self._open_folder(BASE_DIR / "assets" / "avatars")
+
+    def _pick_reference_video(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Escolha um vídeo de exemplo (.mp4 / .mov / .mkv / .webm)",
+            filetypes=[
+                ("Vídeos", "*.mp4 *.mov *.mkv *.webm *.m4v"),
+                ("Todos os arquivos", "*.*"),
+            ],
+        )
+        if chosen:
+            self.custom_video_entry.delete(0, "end")
+            self.custom_video_entry.insert(0, chosen)
+            self.mode_var.set(MODE_LABELS["clonar_exemplo"])
+            self._append_log(f"[ClonarExemplo] Vídeo carregado: {Path(chosen).name} (modo trocado para Clonar Vídeo Exemplo!)")
 
     def _open_web_animator(self, url: str, label: str) -> None:
         try:

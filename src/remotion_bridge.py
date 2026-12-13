@@ -8,6 +8,7 @@ Permite renderizar qualquer uma das 3 composições profissionais do Remotion:
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import shutil
@@ -18,7 +19,7 @@ from typing import Any, Callable
 
 from src import BASE_DIR, OUTPUT_DIR, slugify
 from src.avatar_animator import animate_talking_avatar
-from src.llm_client import generate_text_llm
+from src.llm_client import DEFAULT_GEMINI_MODEL, _call_gemini_rest, generate_text_llm, is_gemini_active, load_gemini_api_key
 from src.scraper import NewsArticle
 from src.scriptwriter import ScriptPackage, _clean_script_text, _language_pack, _normalize_hashtags, _parse_json_response
 from src.tcg_fetcher import fetch_magic_booster_pack, fetch_pokemon_booster_pack
@@ -534,6 +535,305 @@ def run_remotion_tcg_pipeline(
         roteiro=roteiro,
         gancho_tela=pack_title,
         descricao_tiktok=desc,
+        hashtags=hashtags,
+        word_count=len(roteiro.split()),
+    )
+    return mp4_out, txt_out, article, script
+
+
+def _extract_reference_frames_b64(video_path: Path, out_dir: Path, num_frames: int = 5) -> tuple[list[str], list[Path]]:
+    """Extrai `num_frames` quadros-chave ao longo do vídeo de exemplo para análise visual Gemini Vision."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dur, _, _ = probe_video_info(video_path)
+    dur = max(2.0, float(dur or 15.0))
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    b64_list: list[str] = []
+    paths: list[Path] = []
+    for idx in range(num_frames):
+        ts = dur * (0.12 + 0.76 * (idx / max(1, num_frames - 1)))
+        frame_p = out_dir / f"ref_frame_{idx:02d}.jpg"
+        try:
+            subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-ss",
+                    f"{ts:.2f}",
+                    "-i",
+                    str(video_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale='min(540,iw)':-2",
+                    "-q:v",
+                    "4",
+                    str(frame_p),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=25,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if frame_p.exists():
+                b64_list.append(base64.b64encode(frame_p.read_bytes()).decode("ascii"))
+                paths.append(frame_p)
+        except Exception:
+            continue
+    return b64_list, paths
+
+
+def run_remotion_reference_clone_pipeline(
+    config: dict[str, Any],
+    work_dir: Path,
+    source_ref: str = "",
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, Path, NewsArticle, ScriptPackage]:
+    """
+    MODO CLONADOR DE FÓRMULA VIRAL (Subir Vídeo Exemplo .MP4 local OU Link YouTube/Shorts/TikTok):
+    1. Carrega o vídeo de exemplo local ou baixa via yt-dlp.
+    2. Analisa 5 quadros-chave + transcrição via Gemini Vision para decifrar o formato vencedor
+       (Pack Pokémon, Pack Magic, Quiz Relâmpago ou Vídeo Narrado/Gameplay).
+    3. Recria a NOSSA versão 100% original no Remotion 60fps/30fps com nossa logo, @handle,
+       voz realista Gemini Flash TTS e nossa Apresentadora Virtual!
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    paths_dict = config.get("paths") or {}
+    output_dir = Path(paths_dict["output_dir"]) if paths_dict.get("output_dir") else OUTPUT_DIR
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    ref = (source_ref or "").strip().strip('"').strip("'")
+    if not ref:
+        raise RuntimeError(
+            "Selecione um vídeo de exemplo (.mp4) clicando em '📂 Subir Vídeo' ou cole um link do YouTube/Shorts/TikTok!"
+        )
+
+    local_candidate = Path(ref)
+    is_local = local_candidate.exists() and local_candidate.is_file()
+    transcript_excerpt = ""
+
+    if is_local:
+        _log(log_cb, f"[ClonarExemplo] Usando vídeo local enviado: {local_candidate.name}")
+        ref_video = work_dir / f"ref_local{local_candidate.suffix.lower() or '.mp4'}"
+        shutil.copy2(local_candidate, ref_video)
+        ref_label = local_candidate.stem
+        ref_url = f"local://{local_candidate.name}"
+    else:
+        _log(log_cb, f"[ClonarExemplo] Baixando vídeo de exemplo da URL: {ref}")
+        dl = download_video_hd(ref, work_dir / "ref_download.mp4", section="*0-75", log_cb=log_cb)
+        if not dl or not dl.exists():
+            raise RuntimeError(f"Não foi possível baixar o vídeo de exemplo: {ref}")
+        ref_video = dl
+        ref_label = slugify(ref)[:32]
+        ref_url = ref
+        try:
+            cues = fetch_transcript_cues(ref, work_dir, preferred_langs=("pt", "en", "es"), log_cb=log_cb)
+            transcript_excerpt = " ".join(c.text for c in cues)[:2400]
+        except Exception:
+            transcript_excerpt = ""
+
+    actual_dur, _, _ = probe_video_info(ref_video)
+    actual_dur = max(8.0, min(68.0, float(actual_dur or 30.0)))
+    frames_b64, frame_paths = _extract_reference_frames_b64(ref_video, work_dir / "ref_frames", num_frames=5)
+    _log(log_cb, f"[ClonarExemplo] {len(frames_b64)} quadros-chave extraídos ({actual_dur:.1f}s). Analisando fórmula viral com IA...")
+
+    lp = _language_pack(config)
+    target_words = max(40, min(155, int(actual_dur * 2.4)))
+    prompt = f"""Você é diretor criativo de Shorts virais de altíssima retenção.
+Analise os quadros (e transcrição opcional) deste VÍDEO DE EXEMPLO de {actual_dur:.0f} segundos e crie a NOSSA VERSÃO 100% ORIGINAL em {lp['lang_name']} com a mesma fórmula viral, ritmo e apelo visual!
+
+Transcrição/Referência (se disponível):
+{transcript_excerpt or '(Analise diretamente pelos quadros da imagem!)'}
+
+Classifique o formato principal em `formato`:
+- "tcg_pokemon" se o vídeo for abertura de pacote / cartas de Pokémon;
+- "tcg_magic" se o vídeo for abertura de pacote / cartas de Magic: The Gathering ou TCG fantasy;
+- "quiz" se o vídeo for quiz rápido / escolha entre 4 opções / pergunta interativa;
+- "gameplay_narrado" para qualquer outro vídeo (GTA, games, curiosidades, música, cortes, react, etc.).
+
+Responda APENAS com JSON válido:
+{{
+  "formato": "tcg_pokemon|tcg_magic|quiz|gameplay_narrado",
+  "titulo_curto": "Título curto do vídeo (até 50 chars)",
+  "gancho_tela": "3 A 5 PALAVRAS DE IMPACTO EM CAIXA ALTA",
+  "roteiro": "Narração 100% original em {lp['lang_name']} com cerca de {target_words} palavras, natural, empolgante e com pergunta no final",
+  "anotacao_1": "Frase curta de destaque na tela",
+  "anotacao_2": "Segunda frase curta de destaque",
+  "quiz_pergunta": "Se formato=quiz, pergunta curta de impacto (ex: QUAL POKÉMON É MAIS RARO?)",
+  "quiz_opcoes": ["Opção A", "Opção B", "Opção C", "Opção D"],
+  "quiz_correta_idx": 0,
+  "descricao_tiktok": "1 frase curta sem hashtags",
+  "hashtags": ["#Shorts", "#Viral", "#Games", "#Curiosidades", "#Brasil", "#FYP"]
+}}"""
+
+    if is_gemini_active(config) and frames_b64:
+        api_key = str(config.get("gemini_api_key") or "").strip() or load_gemini_api_key()
+        model = str(config.get("gemini_modelo") or DEFAULT_GEMINI_MODEL).strip()
+        raw = _call_gemini_rest(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            images_b64=frames_b64,
+            expect_json=True,
+            temperature=0.65,
+            max_tokens=4096,
+            timeout=65,
+        )
+    else:
+        raw = generate_text_llm(prompt=prompt, config=config, expect_json=True, temperature=0.7, max_tokens=2048, timeout=90)
+
+    data = _parse_json_response(raw)
+    formato = str(data.get("formato") or "gameplay_narrado").strip().lower()
+    _log(log_cb, f"[ClonarExemplo] Fórmula detectada pela IA: '{formato}' -> gerando a NOSSA versão 60fps/HD!")
+
+    # 1) Se o exemplo for Pack Opening Pokémon ou Magic -> usa nosso motor TCG oficial HD + nossa apresentadora!
+    if formato in ("tcg_pokemon", "tcg_magic"):
+        hint = "pokemon" if formato == "tcg_pokemon" else "magic"
+        return run_remotion_tcg_pipeline(config=config, work_dir=work_dir, game_hint=hint, log_cb=log_cb)
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    canal_nome = str(config.get("canal_nome") or config.get("nicho_nome") or "Vice Radar")
+    canal_handle = str(config.get("canal_handle") or "@viceradar")
+    accent = str((config.get("legenda") or {}).get("cor_ativa") or "#FF2ED1")
+    roteiro = _clean_script_text(str(data.get("roteiro") or f"Olha só esse detalhe insano que quase ninguém reparou! O que você achou? Comenta aí!"))
+    gancho = str(data.get("gancho_tela") or data.get("titulo_curto") or "VOCÊ VIU ISSO?").strip().upper()[:46]
+    descricao = str(data.get("descricao_tiktok") or gancho).strip()
+    hashtags = _normalize_hashtags(data.get("hashtags"), config)
+
+    # 2) Se o exemplo for Quiz Relâmpago -> renderiza nossa versão 60fps no ViralQuizFast com nossa Apresentadora!
+    if formato == "quiz":
+        job_id = f"quiz_{stamp}"
+        job_public = REMOTION_PUBLIC_JOBS / job_id
+        voice_path, voice_dur, _ = synthesize_pro_voice(
+            text=roteiro,
+            work_dir=work_dir,
+            config=config,
+            provider=str(config.get("provedor_voz") or "auto"),
+            voice_style="feminino_criadora_br",
+            log_cb=log_cb,
+        )
+        rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
+        bed_path = _generate_cinematic_bed(work_dir, niche_id="gta_vi")
+        rel_music = stage_asset_for_remotion(bed_path, job_public, target_name="music.wav")
+        sfx = stage_sfx_for_job(job_public)
+        brand_dir = Path(paths_dict["branding_dir"]) if paths_dict.get("branding_dir") else (BASE_DIR / "assets" / "branding")
+        logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
+        rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
+
+        opcoes_txt = [str(x)[:28] for x in (data.get("quiz_opcoes") or ["Opção A", "Opção B", "Opção C", "Opção D"])][:4]
+        while len(opcoes_txt) < 4:
+            opcoes_txt.append(f"Opção {chr(65 + len(opcoes_txt))}")
+        correta_idx = int(data.get("quiz_correta_idx") or 0) % 4
+        # Usa quadros do vídeo (ou cartas TCG) como imagens dos 4 cards do quiz
+        labels_abcd = ["A", "B", "C", "D"]
+        quiz_opts = []
+        for i in range(4):
+            img_src_local = frame_paths[i % len(frame_paths)] if frame_paths else (BASE_DIR / "assets" / "avatars" / "nerd_girl_avatar.png")
+            rel_opt = stage_asset_for_remotion(img_src_local, job_public, target_name=f"opt_{i}{img_src_local.suffix}")
+            quiz_opts.append(
+                {
+                    "label": labels_abcd[i],
+                    "title": opcoes_txt[i],
+                    "imageSrc": rel_opt,
+                    "isCorrect": i == correta_idx,
+                }
+            )
+        countdown_s = max(5.0, min(11.0, round(voice_dur - 3.0, 1)))
+        props = {
+            "channelName": canal_nome,
+            "channelHandle": canal_handle,
+            "logoSrc": rel_logo,
+            "accentColor": accent,
+            "question": str(data.get("quiz_pergunta") or gancho)[:64],
+            "options": quiz_opts,
+            "countdownSec": countdown_s,
+            "revealDurationSec": 3.2,
+            "answerExplanation": f"Resposta certa: {labels_abcd[correta_idx]} — {opcoes_txt[correta_idx]}!",
+            "narrationAudioSrc": rel_voice,
+            "musicAudioSrc": rel_music,
+            "sfxDingSrc": sfx["jackpot"],
+        }
+        base_name = f"{stamp}_clone_quiz_{slugify(ref_label)[:22]}"
+        mp4_out = output_dir / f"{base_name}.mp4"
+        txt_out = output_dir / f"{base_name}.txt"
+        render_remotion_composition("ViralQuizFast", props, mp4_out, job_id=job_id, cleanup_job=True, log_cb=log_cb)
+    else:
+        # 3) Versão Nossa (Gameplay / Curiosidade / Análise / Corte) no ViralShortPro com nossa marca + avatar + voz!
+        job_id = f"clone_{stamp}"
+        job_public = REMOTION_PUBLIC_JOBS / job_id
+        avatar_path = resolve_avatar_path(config, allow_default=False)
+        v_style = "feminino_criadora_br" if avatar_path else "masculino_energetico"
+        voice_path, voice_dur, word_timings = synthesize_pro_voice(
+            text=roteiro,
+            work_dir=work_dir,
+            config=config,
+            provider=str(config.get("provedor_voz") or "auto"),
+            voice_style=v_style,
+            log_cb=log_cb,
+        )
+        final_dur = min(actual_dur, max(10.0, voice_dur + 0.6))
+        rel_clip = stage_asset_for_remotion(ref_video, job_public, target_name=f"ref_clip{ref_video.suffix or '.mp4'}")
+        rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
+        bed_path = _generate_cinematic_bed(work_dir, niche_id=str(config.get("nicho_ativo") or "gta_vi"))
+        rel_music = stage_asset_for_remotion(bed_path, job_public, target_name="music.wav")
+        sfx = stage_sfx_for_job(job_public)
+        brand_dir = Path(paths_dict["branding_dir"]) if paths_dict.get("branding_dir") else (BASE_DIR / "assets" / "branding")
+        logo_path = _pick_random_asset([brand_dir], (".png", ".jpg", ".webp"))
+        rel_logo = stage_asset_for_remotion(logo_path, job_public, target_name=f"logo{logo_path.suffix}") if logo_path else ""
+        rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}") if avatar_path else ""
+
+        annotations = []
+        if data.get("anotacao_1"):
+            annotations.append({"startSec": 4.5, "endSec": min(11.0, final_dur - 1), "badge": "DETALHE", "text": str(data["anotacao_1"])[:54]})
+        if data.get("anotacao_2") and final_dur > 18:
+            annotations.append({"startSec": 13.0, "endSec": min(20.0, final_dur - 1), "badge": "SEGREDO", "text": str(data["anotacao_2"])[:54]})
+
+        props = {
+            "channelName": canal_nome,
+            "channelHandle": canal_handle,
+            "logoSrc": rel_logo,
+            "accentColor": accent,
+            "hookTitle": gancho,
+            "hookDurationSec": 3.8,
+            "durationSec": round(final_dur, 2),
+            "fps": 30,
+            "layout": "framed_1x1",
+            "segments": [{"src": rel_clip, "durationSec": round(final_dur, 2), "startFromSec": 0, "zoom": 1.06}],
+            "narrationAudioSrc": rel_voice,
+            "musicAudioSrc": rel_music,
+            "musicVolume": 0.14,
+            "sfxWhooshSrc": sfx["whoosh"],
+            "words": [{"text": w.text, "start": w.start, "end": w.end} for w in word_timings],
+            "annotations": annotations,
+            "avatarSrc": rel_avatar,
+            "captionYPercent": 79,
+        }
+        base_name = f"{stamp}_clone_nosso_{slugify(ref_label)[:24]}"
+        mp4_out = output_dir / f"{base_name}.mp4"
+        txt_out = output_dir / f"{base_name}.txt"
+        render_remotion_composition("ViralShortPro", props, mp4_out, job_id=job_id, cleanup_job=True, log_cb=log_cb)
+
+    save_post_metadata_txt(
+        txt_path=txt_out,
+        title=str(data.get("titulo_curto") or ref_label),
+        source=f"Clonador de Exemplo ({formato})",
+        url=ref_url,
+        gancho_tela=gancho,
+        descricao_tiktok=descricao,
+        hashtags=hashtags,
+        roteiro=roteiro,
+    )
+    article = NewsArticle(
+        title=str(data.get("titulo_curto") or ref_label),
+        url=ref_url,
+        source=f"Clonador Viral ({formato})",
+        summary=descricao,
+        full_text=roteiro,
+    )
+    script = ScriptPackage(
+        roteiro=roteiro,
+        gancho_tela=gancho,
+        descricao_tiktok=descricao,
         hashtags=hashtags,
         word_count=len(roteiro.split()),
     )
