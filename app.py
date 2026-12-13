@@ -626,18 +626,46 @@ class FabricaTKApp(ctk.CTk):
         center.grid_columnconfigure(1, weight=1)
         center.grid_rowconfigure(1, weight=1)
 
-        # Miniatura da apresentadora
+        # Miniatura da apresentadora + setinhas ◀ ▶ para navegar por TODAS visualmente
+        av_preview_col = ctk.CTkFrame(center, fg_color="transparent")
+        av_preview_col.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=14, sticky="n")
+
         self.avatar_preview_label = ctk.CTkLabel(
-            center,
+            av_preview_col,
             text="Sem Avatar",
             width=142,
-            height=228,
+            height=210,
             fg_color=BG_INPUT,
             corner_radius=12,
             text_color=TEXT_SECONDARY,
             font=ctk.CTkFont(size=11),
         )
-        self.avatar_preview_label.grid(row=0, column=0, rowspan=2, padx=(14, 12), pady=14, sticky="n")
+        self.avatar_preview_label.pack()
+
+        nav_row = ctk.CTkFrame(av_preview_col, fg_color="transparent")
+        nav_row.pack(fill="x", pady=(6, 0))
+        nav_row.grid_columnconfigure(0, weight=1)
+        nav_row.grid_columnconfigure(1, weight=1)
+        ctk.CTkButton(
+            nav_row,
+            text="◀",
+            height=26,
+            fg_color=BG_INPUT,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=lambda: self._step_avatar(-1),
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        ctk.CTkButton(
+            nav_row,
+            text="▶",
+            height=26,
+            fg_color=BG_INPUT,
+            hover_color=BORDER_SUBTLE,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=lambda: self._step_avatar(1),
+        ).grid(row=0, column=1, sticky="ew", padx=(3, 0))
 
         # Informações & Botões Pós-Render
         info_col = ctk.CTkFrame(center, fg_color="transparent")
@@ -1056,11 +1084,21 @@ class FabricaTKApp(ctk.CTk):
             return
         try:
             img = Image.open(path).convert("RGB")
-            img = ImageOps.fit(img, (142, 228), method=Image.Resampling.LANCZOS, centering=(0.5, 0.2))
-            self._avatar_ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=(142, 228))
+            img = ImageOps.fit(img, (142, 210), method=Image.Resampling.LANCZOS, centering=(0.5, 0.2))
+            self._avatar_ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=(142, 210))
             self.avatar_preview_label.configure(image=self._avatar_ctk_img, text="")
         except Exception:
             self.avatar_preview_label.configure(image=None, text=path.name)
+
+    def _step_avatar(self, delta: int) -> None:
+        labels = list(self.avatar_label_to_id.keys())
+        if not labels:
+            return
+        cur = self.avatar_var.get()
+        idx = labels.index(cur) if cur in labels else 0
+        nxt = labels[(idx + delta) % len(labels)]
+        self.avatar_var.set(nxt)
+        self._update_avatar_preview()
 
     def _refresh_avatars(self) -> None:
         entries = list_available_avatars()
