@@ -47,23 +47,11 @@ GEMINI_VOICES = {
     "feminino_calmo": "Kore",
 }
 
-# Direção de atuação anti-locutor-de-IA para cada estilo
+# Direção curta de atuação (curta para o Gemini TTS nunca ler a instrução em voz alta!)
 GEMINI_STYLE_PROMPTS = {
-    "feminino_criadora_br": (
-        "Atue como uma jovem brasileira de 24 anos gravando um vídeo espontâneo no celular para o TikTok no seu quarto. "
-        "Fale em português do Brasil coloquial, super natural e próximo da câmera, como quem conversa animada com amigos — "
-        "com leve respiração natural, pequenas pausas humanas, curiosidade real e sorriso na voz, "
-        "SEM tom de locutora de comercial e SEM leitura mecânica:"
-    ),
-    "feminino_energetico": (
-        "Atue como uma criadora brasileira jovem e carismática reagindo ao vivo para a câmera do celular. "
-        "Fale em português do Brasil fluido, espontâneo e natural, variando emoção e ritmo humano, "
-        "SEM soar como robô nem narradora institucional:"
-    ),
-    "masculino_energetico": (
-        "Fale em português do Brasil como um criador gamer carismático conversando direto com a galera, "
-        "ritmo dinâmico, natural, com ênfase real nas partes surpreendentes, sem soar robótico:"
-    ),
+    "feminino_criadora_br": "Say warmly and naturally like a 24-year-old Brazilian creator talking casually to her phone:",
+    "feminino_energetico": "Say energetically and naturally in casual Brazilian Portuguese:",
+    "masculino_energetico": "Say dynamically and naturally in Brazilian Portuguese:",
 }
 
 

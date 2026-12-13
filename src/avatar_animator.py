@@ -34,14 +34,13 @@ from src.llm_client import SECRETS_PATH
 LogCallback = Callable[[str], None]
 
 ANIMATOR_LABELS: dict[str, str] = {
-    "hf_free_auto": "GRÁTIS • Auto ZeroGPU (FantasyTalking / Kandinsky / EchoMimic)",
-    "hf_fantasytalking": "GRÁTIS • FantasyTalking (ZeroGPU • Corpo + Rosto)",
-    "hf_kandinsky": "GRÁTIS • Kandinsky S2V 1.0 (ZeroGPU • 5s Realista)",
-    "hf_echomimic": "GRÁTIS • EchoMimic (ZeroGPU • Retrato Falante)",
-    "none": "Desligado (Foto Estática ou .MP4 pronto)",
-    "fal_kling_std": "fal.ai (Pago) • Kling Avatar v2 Standard (~$0.056/s)",
-    "fal_kling_pro": "fal.ai (Pago) • Kling Avatar v2 Pro (~$0.115/s)",
-    "fal_omnihuman": "fal.ai (Pago) • ByteDance OmniHuman (~$0.14/s)",
+    "none": "Padrão Grátis (Usa Foto ou .MP4 falante em assets/avatars)",
+    "hf_kandinsky": "HuggingFace • Kandinsky S2V 1.0 (Requer HF PRO)",
+    "hf_fantasytalking": "HuggingFace • FantasyTalking (Requer HF PRO)",
+    "hf_echomimic": "HuggingFace • EchoMimic (Requer HF PRO)",
+    "fal_kling_std": "fal.ai • Kling Avatar v2 Standard (~$0.056/s)",
+    "fal_kling_pro": "fal.ai • Kling Avatar v2 Pro (~$0.115/s)",
+    "fal_omnihuman": "fal.ai • ByteDance OmniHuman (~$0.14/s)",
 }
 
 FAL_MODEL_ENDPOINTS: dict[str, str] = {
@@ -177,7 +176,30 @@ def _animate_via_hf_space(
         "natural blinking, subtle head movement and expressive facial reactions while holding a trading card booster pack."
     )
 
-    if space_key == "hf_fantasytalking":
+    if space_key == "hf_sadtalker":
+        space_id = "John6666/SadTalker"
+        _log(log_cb, f"[AvatarGrátis] Conectando no Space 100% gratuito '{space_id}' (modo full 9:16 + piscada)...")
+        client = Client(space_id, token=token_arg, verbose=False)
+        res = client.predict(
+            source_image=handle_file(str(image_jpg)),
+            driven_audio=handle_file(str(audio_wav)),
+            preprocess="full",
+            still_mode=False,
+            use_enhancer=False,
+            batch_size=1,
+            size="256",
+            pose_style=0,
+            facerender="facevid2vid",
+            exp_scale=1.1,
+            use_ref_video=False,
+            ref_video=None,
+            ref_info="pose",
+            use_idle_mode=False,
+            length_of_audio=5,
+            use_blink=True,
+            api_name="/test",
+        )
+    elif space_key == "hf_fantasytalking":
         space_id = "acvlab/FantasyTalking"
         _log(log_cb, f"[AvatarGrátis] Conectando no Space gratuito '{space_id}' (ZeroGPU)...")
         client = Client(space_id, token=token_arg, verbose=False)
@@ -203,7 +225,7 @@ def _animate_via_hf_space(
             audio=handle_file(str(audio_wav)),
             prompt=prompt,
             seed=5,
-            seconds="5",
+            seconds=5,
             api_name="/generate",
         )
     elif space_key == "hf_echomimic":
@@ -342,9 +364,13 @@ def animate_talking_avatar(
         )
         hf_token = str(config.get("hf_token") or "").strip() or load_animator_key("hf_token")
         order = (
-            ["hf_fantasytalking", "hf_kandinsky", "hf_echomimic"]
-            if provider == "hf_free_auto"
-            else [provider]
+            ["hf_kandinsky", "hf_sadtalker", "hf_fantasytalking", "hf_echomimic"]
+            if (hf_token and provider == "hf_free_auto")
+            else (
+                ["hf_sadtalker", "hf_kandinsky", "hf_fantasytalking", "hf_echomimic"]
+                if provider == "hf_free_auto"
+                else [provider]
+            )
         )
         last_err = ""
         for sp in order:

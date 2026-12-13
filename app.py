@@ -480,10 +480,10 @@ class FabricaTKApp(ctk.CTk):
         )
         self.avatar_menu.grid(row=25, column=0, sticky="ew", padx=6, pady=(2, 8))
 
-        # 6e. Animador de Avatar Falante (100% GRÁTIS via ZeroGPU HuggingFace ou fal.ai opcional)
-        self._section_label(controls, "ANIMAR AVATAR FALANDO (100% GRÁTIS ZEROGPU)", row=26)
-        cur_anim = str(self.global_cfg.get("animador_avatar", "hf_free_auto")).strip().lower()
-        self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["hf_free_auto"]))
+        # 6e. Animador de Avatar Falante (ZeroGPU HuggingFace / fal.ai opcional ou .MP4 pronto em assets/avatars)
+        self._section_label(controls, "ANIMAR AVATAR FALANDO (OPCIONAL / API)", row=26)
+        cur_anim = str(self.global_cfg.get("animador_avatar", "none")).strip().lower()
+        self.animator_var = ctk.StringVar(value=ANIMATOR_LABELS.get(cur_anim, ANIMATOR_LABELS["none"]))
         self.animator_menu = ctk.CTkOptionMenu(
             controls,
             values=list(ANIMATOR_LABELS.values()),
@@ -866,7 +866,7 @@ class FabricaTKApp(ctk.CTk):
         self.global_cfg["avatar_selecionado"] = self.avatar_label_to_id.get(
             self.avatar_var.get(), "nerd_girl_avatar.png"
         )
-        self.global_cfg["animador_avatar"] = LABEL_TO_ANIMATOR.get(self.animator_var.get(), "hf_free_auto")
+        self.global_cfg["animador_avatar"] = LABEL_TO_ANIMATOR.get(self.animator_var.get(), "none")
         self.global_cfg["provedor_ia"] = prov
         chosen_model = self.model_var.get().strip()
         if prov == "gemini":
