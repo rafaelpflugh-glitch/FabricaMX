@@ -349,8 +349,8 @@ def animate_talking_avatar(
     if image_path.suffix.lower() in {".mp4", ".webm", ".mov"}:
         return image_path
 
-    provider = str(config.get("animador_avatar") or "hf_free_auto").strip().lower()
-    if provider in ("", "none", "off"):
+    provider = str(config.get("animador_avatar") or "none").strip().lower()
+    if provider in ("", "none", "off", "hf_free_auto", "hf_sadtalker"):
         return image_path
 
     work_dir.mkdir(parents=True, exist_ok=True)

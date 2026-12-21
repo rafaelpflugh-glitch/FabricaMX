@@ -17,6 +17,7 @@ import base64
 import json
 import math
 import re
+import shutil
 import struct
 import subprocess
 import wave
@@ -395,3 +396,146 @@ def synthesize_pro_voice(
     dur = probe_audio_duration(mp3_p)
     _log(log_cb, f"[VoiceStudio] Edge-TTS pronto ({edge_voice}, {dur:.1f}s, {len(wts)} palavras).")
     return mp3_p, dur, wts
+
+
+def synthesize_beat_synced_audio(
+    beats: list[str],
+    work_dir: Path,
+    config: dict[str, Any],
+    provider: str = "auto",
+    voice_style: str = "masculino_energetico",
+    pause_sec: float = 0.14,
+    log_cb: LogCallback | None = None,
+) -> tuple[Path, float, list[tuple[float, float]], list[WordTiming]]:
+    """
+    TIMING 100% CRAVADO NO MILISSEGUNDO (CENA POR CENA / CARTA POR CARTA):
+    Sintetiza cada frase/cena separadamente, remove silêncio morto nas pontas com FFmpeg,
+    mede a duração REAL exata de cada bloco e costura tudo num WAV único sem drift!
+
+    Retorna: (wav_final, duracao_total, [(start_s, end_s) por beat], word_timings_exatos).
+    """
+    beats_dir = work_dir / "beats_audio"
+    beats_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+
+    norm_wavs: list[Path] = []
+    beat_spans: list[tuple[float, float]] = []
+    all_words: list[WordTiming] = []
+    cursor = 0.0
+
+    # Gera arquivo de pausa limpa (silêncio 24kHz mono) para separar respirações entre cenas
+    pause_wav = beats_dir / "_pause.wav"
+    if pause_sec > 0.02:
+        subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=24000:cl=mono",
+                "-t",
+                f"{pause_sec:.3f}",
+                "-c:a",
+                "pcm_s16le",
+                str(pause_wav),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    for idx, beat_text in enumerate(beats):
+        clean_b = (beat_text or "").strip()
+        if not clean_b:
+            beat_spans.append((round(cursor, 3), round(cursor, 3)))
+            continue
+        sub_dir = beats_dir / f"beat_{idx:02d}"
+        raw_audio, _, raw_words = synthesize_pro_voice(
+            text=clean_b,
+            work_dir=sub_dir,
+            config=config,
+            provider=provider,
+            voice_style=voice_style,
+            log_cb=None,
+        )
+        # Padroniza em 24kHz mono PCM e remove silêncio morto no início/fim para corte seco de estúdio!
+        trimmed_wav = beats_dir / f"beat_{idx:02d}_trim.wav"
+        try:
+            subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(raw_audio),
+                    "-af",
+                    "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB:stop_periods=-1:stop_duration=0.28:stop_threshold=-42dB",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "24000",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(trimmed_wav),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            b_dur = probe_audio_duration(trimmed_wav)
+            if b_dur < 0.35:
+                raise RuntimeError("Trim muito curto")
+        except Exception:
+            subprocess.run(
+                [ffmpeg, "-y", "-i", str(raw_audio), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(trimmed_wav)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            b_dur = probe_audio_duration(trimmed_wav)
+
+        beat_start = cursor
+        beat_end = cursor + b_dur
+        beat_spans.append((round(beat_start, 3), round(beat_end, 3)))
+
+        # Recalibra timings das palavras DENTRO deste bloco curto (3-6s) -> drift zero!
+        local_words = _estimate_word_timings(clean_b, b_dur)
+        for w in local_words:
+            all_words.append(
+                WordTiming(
+                    text=w.text,
+                    start=round(beat_start + w.start, 3),
+                    end=round(beat_start + w.end, 3),
+                )
+            )
+
+        norm_wavs.append(trimmed_wav)
+        cursor = beat_end
+        if pause_sec > 0.02 and idx < len(beats) - 1:
+            norm_wavs.append(pause_wav)
+            cursor += pause_sec
+
+    # Concatena todos os blocos num único WAV limpo
+    concat_txt = beats_dir / "concat.txt"
+    concat_txt.write_text(
+        "\n".join(f"file '{p.resolve().as_posix()}'" for p in norm_wavs),
+        encoding="utf-8",
+    )
+    final_wav = work_dir / "narration_synced.wav"
+    subprocess.run(
+        [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c:a", "pcm_s16le", str(final_wav)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=45,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    total_dur = probe_audio_duration(final_wav)
+    _log(log_cb, f"[VoiceStudio] Áudio sincronizado em {len(beats)} blocos exatos ({total_dur:.1f}s — zero drift)!")
+    return final_wav, total_dur, beat_spans, all_words

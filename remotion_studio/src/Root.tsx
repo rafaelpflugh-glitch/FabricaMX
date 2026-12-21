@@ -85,8 +85,17 @@ export const RemotionRoot: React.FC = () => {
         calculateMetadata={({ props }) => {
           const p = props as TcgPackOpeningProps;
           const fps = 60;
+          if (p.totalDurationSec && p.totalDurationSec > 3) {
+            return {
+              fps,
+              durationInFrames: Math.round(p.totalDurationSec * fps),
+              width: 1080,
+              height: 1920,
+            };
+          }
           const secPerCard = p.secondsPerCard || 3.4;
-          const totalSec = 2.6 + Math.max(1, (p.cards || []).length) * secPerCard + 1.2;
+          const introS = p.introDurationSec || 2.6;
+          const totalSec = introS + Math.max(1, (p.cards || []).length) * secPerCard + 1.2;
           return {
             fps,
             durationInFrames: Math.round(totalSec * fps),

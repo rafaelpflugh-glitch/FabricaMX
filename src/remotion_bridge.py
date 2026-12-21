@@ -25,7 +25,7 @@ from src.scriptwriter import ScriptPackage, _clean_script_text, _language_pack, 
 from src.tcg_fetcher import fetch_magic_booster_pack, fetch_pokemon_booster_pack
 from src.video_engine import _generate_cinematic_bed, _pick_random_asset, save_post_metadata_txt
 from src.video_fetcher import _find_ytdlp, download_video_hd, probe_video_info
-from src.voice_studio import generate_sfx_pack, synthesize_pro_voice
+from src.voice_studio import generate_sfx_pack, synthesize_beat_synced_audio, synthesize_pro_voice
 from src.youtube_transcript import discover_youtube_candidate, fetch_transcript_cues
 
 REMOTION_DIR = BASE_DIR / "remotion_studio"
@@ -111,9 +111,10 @@ def render_remotion_composition(
     job_id: str | None = None,
     cleanup_job: bool = True,
     extra_args: list[str] | None = None,
+    progress_cb: Callable[[float, str], None] | None = None,
     log_cb: LogCallback | None = None,
 ) -> Path:
-    """Invoca o Remotion CLI em 1080x1920@60fps passando `props` via arquivo JSON."""
+    """Invoca o Remotion CLI transmitindo progresso real (Bundling / Rendered X/Y) para a UI nunca parecer travada!"""
     if not (REMOTION_DIR / "node_modules").exists():
         raise RuntimeError(
             f"Dependências do Remotion não instaladas em {REMOTION_DIR}. Execute 'npm install' dentro de remotion_studio."
@@ -143,28 +144,55 @@ def render_remotion_composition(
     ]
     if extra_args:
         cmd.extend(extra_args)
-    _log(log_cb, f"[Remotion] Renderizando '{composition_id}' (60fps) -> {output_mp4.name}...")
+    _log(log_cb, f"[Remotion] Renderizando '{composition_id}' -> {output_mp4.name}...")
+    if progress_cb:
+        progress_cb(0.35, "Empacotando cena no Remotion...")
 
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         cmd,
         cwd=str(REMOTION_DIR),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=420,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
+    tail_lines: list[str] = []
+    last_pct = -1
+    if proc.stdout:
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            tail_lines.append(line)
+            if len(tail_lines) > 40:
+                tail_lines.pop(0)
+            m_ren = re.search(r"Rendered\s+(\d+)\s*/\s*(\d+)", line)
+            if m_ren:
+                done_f, tot_f = int(m_ren.group(1)), max(1, int(m_ren.group(2)))
+                frac = min(1.0, done_f / tot_f)
+                pct = int(frac * 100)
+                if pct >= last_pct + 5 or done_f == tot_f:
+                    last_pct = pct
+                    if progress_cb:
+                        progress_cb(0.42 + 0.55 * frac, f"Renderizando quadros ({done_f}/{tot_f})...")
+            elif "Bundling" in line and progress_cb:
+                m_b = re.search(r"(\d+)%", line)
+                if m_b:
+                    progress_cb(0.35 + 0.06 * (int(m_b.group(1)) / 100.0), f"Preparando Remotion ({m_b.group(1)}%)...")
+
+    ret = proc.wait(timeout=420)
     if cleanup_job:
         shutil.rmtree(job_public_dir, ignore_errors=True)
 
-    if proc.returncode != 0 or not output_mp4.exists():
-        err_tail = (proc.stderr or proc.stdout or "")[-900:]
+    if ret != 0 or not output_mp4.exists():
+        err_tail = "\n".join(tail_lines[-18:])
         raise RuntimeError(f"Falha no render Remotion ({composition_id}):\n{err_tail}")
 
     mb = output_mp4.stat().st_size / (1024 * 1024)
-    _log(log_cb, f"[Remotion] Vídeo 60fps concluído! {output_mp4.name} ({mb:.1f} MB)")
+    _log(log_cb, f"[Remotion] Vídeo concluído! {output_mp4.name} ({mb:.1f} MB)")
     return output_mp4
 
 
@@ -376,13 +404,14 @@ def run_remotion_tcg_pipeline(
     config: dict[str, Any],
     work_dir: Path,
     game_hint: str = "",
+    progress_cb: Callable[[float, str], None] | None = None,
     log_cb: LogCallback | None = None,
 ) -> tuple[Path, Path, NewsArticle, ScriptPackage]:
     """
-    MODO REMOTION 60FPS PACK OPENING TCG (Pokémon / Magic + Preços Reais + Avatar Nerd Girl):
-    1. Busca 5 cartas reais HD + preços de mercado via API gratuita (Scryfall Magic / Pokémon TCG).
-    2. Gera voz expressiva via VoiceStudio (Gemini Flash TTS / ElevenLabs / OmniVoice / Edge-TTS).
-    3. Monta flip 3D + brilho holo + placar lucro/prejuízo + Avatar Nerd Girl reagindo no Remotion 60fps!
+    MODO REMOTION 60FPS PACK OPENING TCG (Pokémon / Magic + Preços Reais + Avatar):
+    1. Busca 5 cartas reais HD + preços de mercado via API gratuita (TCGdex Pokémon / Scryfall Magic).
+    2. Gera áudio SINCRONIZADO CARTA POR CARTA (zero drift! Carta 5 vira no milissegundo exato da fala!).
+    3. Monta flip 3D + brilho holo + placar lucro/prejuízo + Avatar reagindo no Remotion 60fps!
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     paths_dict = config.get("paths") or {}
@@ -392,6 +421,8 @@ def run_remotion_tcg_pipeline(
     hint_low = f"{game_hint} {config.get('clube_foco', '')}".lower()
     use_pokemon = "poke" in hint_low or "poké" in hint_low
 
+    if progress_cb:
+        progress_cb(0.12, f"Buscando cartas HD ({'Pokémon' if use_pokemon else 'Magic'})...")
     _log(log_cb, f"[RemotionTCG] Buscando booster real ({'Pokémon TCG' if use_pokemon else 'Magic: The Gathering'})...")
     try:
         if use_pokemon:
@@ -426,27 +457,51 @@ def run_remotion_tcg_pipeline(
 
     best_card = staged_cards[-1]
     profit = total_brl - pack_cost
-    roteiro = (
-        f"Será que vale a pena abrir esse pacote de {int(pack_cost)} reais ou deixar lacrado? "
-        f"Bora conferir carta por carta! Começamos tranquilo somando os primeiros trocados no saldo... "
-        f"mas segura até a última carta porque o final vai surpreender! "
-        f"Olha essa última carta: {best_card['name']}, valendo {int(round(best_card['priceBrl']))} reais! "
-        + (
-            f"Deu um lucro absurdo de {int(round(profit))} reais! Você abriria ou vendia lacrado? Comenta aí!"
-            if profit > 0
-            else "Dessa vez o pacote deu prejuízo! Você arriscaria abrir? Comenta aí!"
-        )
-    )
+    jogo_nome = "Pokémon" if use_pokemon else "Magic"
 
+    # Roteiro dividido em blocos exatos: [Intro, Carta 1, Carta 2, ..., Carta Final + Resultado]
+    beat_lines: list[str] = [
+        f"Será que vale a pena abrir esse pacote de {jogo_nome} de {int(pack_cost)} reais ou deixar lacrado? Bora ver!"
+    ]
+    for idx, sc in enumerate(staged_cards):
+        val_int = max(1, int(round(float(sc["priceBrl"]))))
+        if idx == 0:
+            beat_lines.append(f"Primeira carta: {sc['name']}, valendo {val_int} reais.")
+        elif idx < len(staged_cards) - 1:
+            beat_lines.append(f"Agora {sc['name']}, somando mais {val_int} reais no saldo.")
+        else:
+            final_line = (
+                f"Deu um lucro absurdo de {int(round(profit))} reais! Você abriria ou deixava lacrado? Comenta aí!"
+                if profit > 0
+                else "Dessa vez deu prejuízo! Você arriscaria abrir? Comenta aí!"
+            )
+            beat_lines.append(f"Segura essa última carta: {sc['name']}, valendo incríveis {val_int} reais! {final_line}")
+
+    roteiro = " ".join(beat_lines)
+
+    if progress_cb:
+        progress_cb(0.24, "Gerando voz sincronizada carta por carta...")
     voice_provider = str(config.get("provedor_voz") or "auto")
-    voice_path, voice_dur, _ = synthesize_pro_voice(
-        text=roteiro,
+    voice_path, voice_dur, beat_spans, _ = synthesize_beat_synced_audio(
+        beats=beat_lines,
         work_dir=work_dir,
         config=config,
         provider=voice_provider,
         voice_style="feminino_criadora_br",
+        pause_sec=0.14,
         log_cb=log_cb,
     )
+
+    # Aplica os tempos EXATOS (startSec e durationSec) em cada carta!
+    intro_dur = max(1.8, beat_spans[0][1] + 0.08) if beat_spans else 2.4
+    for idx, sc in enumerate(staged_cards):
+        span_idx = idx + 1
+        if span_idx < len(beat_spans):
+            s_t, e_t = beat_spans[span_idx]
+            next_start = beat_spans[span_idx + 1][0] if span_idx + 1 < len(beat_spans) else (voice_dur + 0.6)
+            sc["startSec"] = round(s_t, 3)
+            sc["durationSec"] = round(max(1.2, next_start - s_t), 3)
+
     rel_voice = stage_asset_for_remotion(voice_path, job_public, target_name=f"narration{voice_path.suffix}")
     bed_path = _generate_cinematic_bed(work_dir, niche_id="gta_vi")
     rel_music = stage_asset_for_remotion(bed_path, job_public, target_name="music.wav")
@@ -462,13 +517,12 @@ def run_remotion_tcg_pipeline(
     if avatar_path:
         rel_avatar = stage_asset_for_remotion(avatar_path, job_public, target_name=f"avatar{avatar_path.suffix}")
         try:
-            # Anima o gancho inicial (4.2s) com Kling Avatar v2 / OmniHuman se o usuário ativou o animador no app!
             animated = animate_talking_avatar(
                 image_path=avatar_path,
                 audio_path=voice_path,
                 work_dir=work_dir / "avatar_anim",
                 config=config,
-                max_seconds=4.2,
+                max_seconds=min(4.2, intro_dur),
                 log_cb=log_cb,
             )
             if animated != avatar_path and animated.suffix.lower() in {".mp4", ".webm", ".mov"}:
@@ -476,8 +530,6 @@ def run_remotion_tcg_pipeline(
         except Exception as exc:
             _log(log_cb, f"[RemotionTCG] Aviso no animador de avatar ({exc}); mantendo foto estática.")
 
-    intro_sec = 3.8 if (rel_avatar_video or (avatar_path and avatar_path.suffix.lower() in {".mp4", ".webm", ".mov"})) else 2.4
-    sec_per_card = max(3.2, (voice_dur - intro_sec) / max(1, len(staged_cards)))
     canal_nome = str(config.get("canal_nome") or "Vice Radar")
     canal_handle = str(config.get("canal_handle") or "@viceradar")
     accent = "#FF2ED1" if use_pokemon else "#F59E0B"
@@ -491,7 +543,8 @@ def run_remotion_tcg_pipeline(
         "packCost": pack_cost,
         "currencySymbol": "R$",
         "cards": staged_cards,
-        "secondsPerCard": round(sec_per_card, 2),
+        "introDurationSec": round(intro_dur, 3),
+        "totalDurationSec": round(voice_dur + 0.65, 2),
         "musicAudioSrc": rel_music,
         "sfxDingSrc": sfx["ding"],
         "sfxJackpotSrc": sfx["jackpot"],
@@ -512,6 +565,7 @@ def run_remotion_tcg_pipeline(
         output_mp4=mp4_out,
         job_id=job_id,
         cleanup_job=True,
+        progress_cb=progress_cb,
         log_cb=log_cb,
     )
 

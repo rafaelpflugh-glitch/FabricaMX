@@ -141,6 +141,7 @@ class FabricaPipeline:
                     niche_key=str(self.config.get("clay3d_niche") or "money_psychology"),
                     language=str(self.config.get("clay3d_lang") or "en-US"),
                     aspect_ratio=str(self.config.get("clay3d_aspect") or "9:16"),
+                    progress_cb=lambda r, lbl: self._progress(4, f"{prefix}{lbl}", r),
                     log_cb=self._log,
                 )
                 if self.on_preview:
@@ -235,6 +236,7 @@ class FabricaPipeline:
                     config=self.config,
                     work_dir=job_dir,
                     game_hint=placar_texto,
+                    progress_cb=lambda r, lbl: self._progress(4, f"{prefix}{lbl}", r),
                     log_cb=self._log,
                 )
                 if self.on_preview:

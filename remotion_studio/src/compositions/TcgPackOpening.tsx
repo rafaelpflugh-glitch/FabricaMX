@@ -187,16 +187,24 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
     props.avatarVideoSrc ||
     (props.avatarSrc && /\.(mp4|webm|mov)$/i.test(props.avatarSrc) ? props.avatarSrc : "");
   const isVideoAvatar = Boolean(talkingIntroSrc);
-  const introFrames = Math.round((isVideoAvatar ? 3.8 : 2.4) * fps);
-  const cardFrames = Math.round(secPerCard * fps);
+  const introSec = props.introDurationSec ?? (isVideoAvatar ? 3.8 : 2.4);
+  const introFrames = Math.round(introSec * fps);
+  const defaultCardFrames = Math.round(secPerCard * fps);
+
+  // Calcula tempos exatos por carta (sincronizado ao milissegundo com a narração!)
+  const cards = props.cards || [];
+  const cardSchedule = cards.map((c, idx) => {
+    const startF = c.startSec !== undefined ? Math.round(c.startSec * fps) : introFrames + idx * defaultCardFrames;
+    const durF = c.durationSec !== undefined ? Math.max(30, Math.round(c.durationSec * fps)) : defaultCardFrames;
+    return { card: c, startF, durF };
+  });
 
   // Calculate live running balance up to current frame!
-  const cards = props.cards || [];
   let runningTotal = -Math.abs(props.packCost);
-  for (let i = 0; i < cards.length; i++) {
-    const revealFrame = introFrames + i * cardFrames + Math.round(fps * 0.45);
+  for (const item of cardSchedule) {
+    const revealFrame = item.startF + Math.round(fps * 0.45);
     if (frame >= revealFrame) {
-      runningTotal += cards[i].priceBrl ?? cards[i].priceUsd;
+      runningTotal += item.card.priceBrl ?? item.card.priceUsd;
     }
   }
   const isProfit = runningTotal >= 0;
@@ -349,12 +357,12 @@ export const TcgPackOpening: React.FC<TcgPackOpeningProps> = (props) => {
         )}
       </Sequence>
 
-      {/* Card-by-card flip sequence */}
-      {cards.map((card, idx) => (
+      {/* Card-by-card flip sequence (exatamente sincronizado no milissegundo com a narração!) */}
+      {cardSchedule.map(({ card, startF, durF }, idx) => (
         <Sequence
           key={`${card.name}-${idx}`}
-          from={introFrames + idx * cardFrames}
-          durationInFrames={cardFrames}
+          from={startF}
+          durationInFrames={durF}
         >
           <CardRevealScene
             card={card}

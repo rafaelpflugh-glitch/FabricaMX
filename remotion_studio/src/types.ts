@@ -56,6 +56,8 @@ export interface TcgCardItem {
   priceUsd: number;
   priceBrl?: number;
   isChase?: boolean;
+  startSec?: number;
+  durationSec?: number;
 }
 
 export type TcgPackOpeningProps = {
@@ -67,7 +69,9 @@ export type TcgPackOpeningProps = {
   packCost: number;
   currencySymbol: string;
   cards: TcgCardItem[];
+  introDurationSec?: number;
   secondsPerCard?: number;
+  totalDurationSec?: number;
   musicAudioSrc?: string;
   sfxDingSrc?: string;
   sfxJackpotSrc?: string;

@@ -49,11 +49,11 @@ ACCENT_YELLOW_HOVER = "#EAB308"
 ACCENT_GREEN = "#22C55E"
 ACCENT_DANGER = "#EF4444"
 
-TAB_CLAY = "🧊 3D Massinha $"
-TAB_TCG = "🃏 Pack TCG"
+TAB_CLAY = "🧊 3D $"
+TAB_TCG = "🃏 TCG"
 TAB_CLONE = "🎬 Clonar"
-TAB_YOUTUBE = "🎮 YT / GTA"
-TAB_AUTO = "🔥 Canal"
+TAB_YOUTUBE = "🎮 YT"
+TAB_AUTO = "🔥 Auto"
 
 CLAY_NICHE_LABEL_TO_KEY = {v["label"]: k for k, v in CLAY3D_NICHES.items()}
 

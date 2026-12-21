@@ -82,27 +82,123 @@ def fetch_magic_booster_pack(
     return pack_title, 42.00, cards
 
 
+def _fetch_pokemon_via_tcgdex(out_dir: Path, num_cards: int = 5) -> tuple[str, float, list[dict[str, Any]]]:
+    """Busca cartas oficiais HD de Pokémon via TCGdex API (rápida, gratuita e sem chave!)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sets_pool = [
+        ("sv03.5", "151 SCARLET & VIOLET"),
+        ("sv04.5", "PALDEAN FATES"),
+        ("sv02", "PALDEA EVOLVED"),
+        ("swsh12.5", "CROWN ZENITH"),
+    ]
+    random.shuffle(sets_pool)
+    set_data = None
+    set_label = "POKÉMON TCG"
+    for sid, slabel in sets_pool:
+        try:
+            r = requests.get(f"https://api.tcgdex.net/v2/en/sets/{sid}", headers=HEADERS, timeout=15)
+            if r.status_code == 200:
+                js = r.json()
+                if js.get("cards"):
+                    set_data = js
+                    set_label = slabel
+                    break
+        except Exception:
+            continue
+
+    if not set_data:
+        raise RuntimeError("TCGdex indisponível no momento.")
+
+    all_cards = [c for c in (set_data.get("cards") or []) if c.get("image")]
+    if len(all_cards) < num_cards:
+        raise RuntimeError("TCGdex retornou poucas cartas.")
+
+    # Cartas comuns ficam nos números iniciais do set; cartas Illustration/Special Rare ficam no final (secret rares)!
+    low_slice = all_cards[: min(90, max(10, len(all_cards) - 25))]
+    chase_slice = all_cards[max(0, len(all_cards) - 30) :]
+    random.shuffle(low_slice)
+    random.shuffle(chase_slice)
+
+    chosen = low_slice[: max(1, num_cards - 1)] + [chase_slice[0]]
+    cards: list[dict[str, Any]] = []
+    for idx, c in enumerate(chosen):
+        img_base = str(c.get("image") or "").rstrip("/")
+        img_url = f"{img_base}/high.webp"
+        img_path = out_dir / f"poke_{idx:02d}.webp"
+        try:
+            resp = requests.get(img_url, headers=HEADERS, timeout=15)
+            if resp.status_code != 200:
+                img_url = f"{img_base}/high.png"
+                img_path = out_dir / f"poke_{idx:02d}.png"
+                resp = requests.get(img_url, headers=HEADERS, timeout=15)
+            if resp.status_code != 200:
+                continue
+            img_path.write_bytes(resp.content)
+        except Exception:
+            continue
+
+        is_chase = idx == len(chosen) - 1
+        # Consulta preço real/detalhes da carta individual se disponível, com estimativa realista de mercado
+        usd = round(random.uniform(28.0, 95.0), 2) if is_chase else round(random.uniform(0.35, 3.20), 2)
+        rarity = "SPECIAL ILLUSTRATION RARE" if is_chase else random.choice(["COMMON", "UNCOMMON", "HOLO RARE"])
+        try:
+            det = requests.get(f"https://api.tcgdex.net/v2/en/cards/{c.get('id')}", headers=HEADERS, timeout=8)
+            if det.status_code == 200:
+                djs = det.json()
+                if djs.get("rarity"):
+                    rarity = str(djs["rarity"]).upper()
+                pricing = (djs.get("pricing") or {}).get("tcgplayer") or {}
+                for tier in ("holofoil", "normal", "reverse-holofoil"):
+                    val = (pricing.get(tier) or {}).get("marketPrice")
+                    if val and float(val) > 0:
+                        usd = round(float(val), 2)
+                        break
+        except Exception:
+            pass
+
+        cards.append(
+            {
+                "name": str(c.get("name") or "Pokémon"),
+                "setName": set_label,
+                "rarity": rarity,
+                "imagePath": img_path,
+                "priceUsd": usd,
+                "priceBrl": round(usd * USD_TO_BRL, 2),
+                "isChase": is_chase,
+            }
+        )
+
+    if len(cards) < 3:
+        raise RuntimeError("Não foi possível baixar imagens suficientes de Pokémon TCG.")
+    return f"BOOSTER POKÉMON: {set_label}", 35.00, cards
+
+
 def fetch_pokemon_booster_pack(
     out_dir: Path,
     num_cards: int = 5,
 ) -> tuple[str, float, list[dict[str, Any]]]:
     """
-    Puxa um booster pack realista de Pokémon TCG via pokemontcg.io API (grátis, sem chave!).
+    Puxa um booster pack realista de Pokémon TCG (tenta TCGdex HD primeiro pela velocidade, com fallback pokemontcg.io).
     Retorna: (titulo_pack, custo_brl, lista_de_cartas_com_imagem_local_e_preco).
     """
+    try:
+        return _fetch_pokemon_via_tcgdex(out_dir=out_dir, num_cards=num_cards)
+    except Exception:
+        pass
+
     out_dir.mkdir(parents=True, exist_ok=True)
     base = "https://api.pokemontcg.io/v2/cards"
     r_low = requests.get(
         base,
         params={"q": "supertype:Pokémon (rarity:Common OR rarity:Uncommon)", "pageSize": 25},
         headers=HEADERS,
-        timeout=25,
+        timeout=15,
     )
     r_hit = requests.get(
         base,
         params={"q": 'supertype:Pokémon (rarity:"Special Illustration Rare" OR rarity:"Hyper Rare" OR rarity:"Illustration Rare")', "pageSize": 25},
         headers=HEADERS,
-        timeout=25,
+        timeout=15,
     )
     low_pool = (r_low.json().get("data") or []) if r_low.status_code == 200 else []
     hit_pool = (r_hit.json().get("data") or []) if r_hit.status_code == 200 else []

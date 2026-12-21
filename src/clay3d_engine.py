@@ -28,7 +28,7 @@ from src.remotion_bridge import (
 from src.scraper import NewsArticle
 from src.scriptwriter import ScriptPackage, _clean_script_text, _parse_json_response
 from src.video_engine import _generate_cinematic_bed, _pick_random_asset, save_post_metadata_txt
-from src.voice_studio import synthesize_pro_voice
+from src.voice_studio import synthesize_beat_synced_audio
 
 LogCallback = Callable[[str], None]
 
@@ -131,6 +131,7 @@ def run_remotion_clay3d_pipeline(
     niche_key: str = "money_psychology",
     language: str = "en-US",
     aspect_ratio: str = "9:16",
+    progress_cb: Callable[[float, str], None] | None = None,
     log_cb: LogCallback | None = None,
 ) -> tuple[Path, Path, NewsArticle, ScriptPackage]:
     """
@@ -233,33 +234,34 @@ Respond ONLY with valid JSON:
         for h in (data.get("hashtags") or ["#MoneyPsychology", "#3DAnimation", "#Claymation", "#FinanceTips", "#Shorts"])
     ][:8]
 
-    # Gera narração humana nativa (EN-US ou PT-BR) via Gemini Flash TTS grátis!
+    # Gera narração SINCRONIZADA CENA POR CENA (zero drift entre corte 3D, contador $ e legenda!)
+    if progress_cb:
+        progress_cb(0.20, "Gerando voz sincronizada cena por cena...")
     voice_cfg = dict(config)
     voice_cfg["idioma"] = "en-US" if is_en else "pt-BR"
     if is_en:
         voice_cfg["tts_voz"] = "en-US-AndrewNeural"
     voice_provider = str(config.get("provedor_voz") or "auto")
-    voice_path, voice_dur, word_timings = synthesize_pro_voice(
-        text=roteiro,
+    voice_path, voice_dur, beat_spans, word_timings = synthesize_beat_synced_audio(
+        beats=[s["narration"] for s in cleaned_scenes],
         work_dir=work_dir,
         config=voice_cfg,
         provider=voice_provider,
         voice_style="masculino_energetico",
+        pause_sec=0.14,
         log_cb=log_cb,
     )
 
-    # Alinha cada cena 3D proporcionalmente ao número de palavras faladas!
-    total_words = sum(s["word_count"] for s in cleaned_scenes) or 1
+    # Aplica os timestamps REAIS medidos no FFmpeg em cada cena 3D (timing cravado no milissegundo!)
     final_dur = round(voice_dur + 0.65, 2)
-    cur_t = 0.0
     remotion_scenes: list[dict[str, Any]] = []
     for idx, sc in enumerate(cleaned_scenes):
-        seg_dur = voice_dur * (sc["word_count"] / total_words)
-        end_t = final_dur if idx == len(cleaned_scenes) - 1 else round(cur_t + seg_dur, 2)
+        s_t = beat_spans[idx][0] if idx < len(beat_spans) else 0.0
+        next_s = beat_spans[idx + 1][0] if idx + 1 < len(beat_spans) else final_dur
         remotion_scenes.append(
             {
-                "startSec": round(cur_t, 2),
-                "endSec": end_t,
+                "startSec": round(s_t, 3),
+                "endSec": round(next_s, 3),
                 "headline": sc["headline"],
                 "statNumber": sc["statNumber"],
                 "mood": sc["mood"],
@@ -270,7 +272,6 @@ Respond ONLY with valid JSON:
                 "bgTheme": sc["bgTheme"],
             }
         )
-        cur_t = end_t
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     job_id = f"clay3d_{stamp}"
@@ -316,6 +317,7 @@ Respond ONLY with valid JSON:
         job_id=job_id,
         cleanup_job=True,
         extra_args=["--gl=angle"],
+        progress_cb=progress_cb,
         log_cb=log_cb,
     )
 
