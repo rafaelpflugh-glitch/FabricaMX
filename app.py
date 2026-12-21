@@ -26,6 +26,7 @@ from src import (
     save_niche_config,
 )
 from src.avatar_animator import ANIMATOR_LABELS, load_animator_key, save_animator_key
+from src.clay3d_engine import CLAY3D_NICHES
 from src.llm_client import GEMINI_MODELS, load_gemini_api_key, save_gemini_api_key
 from src.pipeline import FabricaPipeline
 from src.remotion_bridge import AVATARS_DIR, list_available_avatars
@@ -48,10 +49,13 @@ ACCENT_YELLOW_HOVER = "#EAB308"
 ACCENT_GREEN = "#22C55E"
 ACCENT_DANGER = "#EF4444"
 
+TAB_CLAY = "🧊 3D Massinha $"
 TAB_TCG = "🃏 Pack TCG"
-TAB_CLONE = "🎬 Clonar Exemplo"
-TAB_YOUTUBE = "🎮 YouTube / GTA"
-TAB_AUTO = "🔥 Automático"
+TAB_CLONE = "🎬 Clonar"
+TAB_YOUTUBE = "🎮 YT / GTA"
+TAB_AUTO = "🔥 Canal"
+
+CLAY_NICHE_LABEL_TO_KEY = {v["label"]: k for k, v in CLAY3D_NICHES.items()}
 
 YT_SUBMODES = {
     "Capítulo 60fps (Sincronia 100%)": "remotion_capitulo",
@@ -383,7 +387,7 @@ class FabricaTKApp(ctk.CTk):
         self._avatar_ctk_img: ctk.CTkImage | None = None
 
         self._build_ui()
-        self._switch_tab(TAB_TCG)
+        self._switch_tab(TAB_CLAY)
         self._update_avatar_preview()
         self._refresh_summary_badge()
         self._log("Pronto! Escolha o formato, clique em GERAR VÍDEO AGORA e pronto.")
@@ -500,10 +504,10 @@ class FabricaTKApp(ctk.CTk):
             anchor="w",
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 8))
 
-        self.tab_var = ctk.StringVar(value=TAB_TCG)
+        self.tab_var = ctk.StringVar(value=TAB_CLAY)
         self.tab_seg = ctk.CTkSegmentedButton(
             left,
-            values=[TAB_TCG, TAB_CLONE, TAB_YOUTUBE, TAB_AUTO],
+            values=[TAB_CLAY, TAB_TCG, TAB_CLONE, TAB_YOUTUBE, TAB_AUTO],
             variable=self.tab_var,
             command=self._switch_tab,
             fg_color=BG_INPUT,
@@ -514,7 +518,7 @@ class FabricaTKApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             text_color_disabled=TEXT_SECONDARY,
             height=38,
-            font=ctk.CTkFont(size=12, weight="bold"),
+            font=ctk.CTkFont(size=11, weight="bold"),
         )
         self.tab_seg.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 12))
 
@@ -769,6 +773,83 @@ class FabricaTKApp(ctk.CTk):
         self.avatar_label_to_id = {v: k for k, v in avatar_entries}
         cur_av = str(self.global_cfg.get("avatar_selecionado", "ruiva_pack_pokemon.png")).strip()
         self.avatar_var = ctk.StringVar(value=self.avatar_id_to_label.get(cur_av, avatar_entries[0][1]))
+
+        # -------- ABA 0: 3D MASSINHA ALTO RPM ($) --------
+        f_clay = ctk.CTkFrame(self.dynamic_area, fg_color="transparent")
+        f_clay.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            f_clay, text="Nicho de Alto RPM (100% Original)", font=ctk.CTkFont(size=13, weight="bold"), text_color=TEXT_PRIMARY
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+
+        clay_labels = [v["label"] for v in CLAY3D_NICHES.values()]
+        self.clay_niche_var = ctk.StringVar(value=clay_labels[0])
+        ctk.CTkOptionMenu(
+            f_clay,
+            values=clay_labels,
+            variable=self.clay_niche_var,
+            fg_color=BG_INPUT,
+            button_color=ACCENT_CYAN_DARK,
+            dropdown_fg_color=BG_CARD,
+            height=36,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).grid(row=1, column=0, sticky="ew", pady=(0, 12))
+
+        row_lf = ctk.CTkFrame(f_clay, fg_color="transparent")
+        row_lf.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        row_lf.grid_columnconfigure(0, weight=1)
+        row_lf.grid_columnconfigure(1, weight=1)
+
+        self.clay_lang_var = ctk.StringVar(value="🇺🇸 Inglês EUA ($)")
+        ctk.CTkSegmentedButton(
+            row_lf,
+            values=["🇺🇸 Inglês EUA ($)", "🇧🇷 Português"],
+            variable=self.clay_lang_var,
+            height=34,
+            fg_color=BG_INPUT,
+            selected_color=ACCENT_CYAN_DARK,
+            unselected_color=BG_PANEL,
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.clay_aspect_var = ctk.StringVar(value="9:16 (+1 min)")
+        ctk.CTkSegmentedButton(
+            row_lf,
+            values=["9:16 (+1 min)", "16:9 YouTube"],
+            variable=self.clay_aspect_var,
+            height=34,
+            fg_color=BG_INPUT,
+            selected_color=ACCENT_CYAN_DARK,
+            unselected_color=BG_PANEL,
+            font=ctk.CTkFont(size=11, weight="bold"),
+        ).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+        ctk.CTkLabel(
+            f_clay,
+            text="Tema específico (opcional — vazio = IA escolhe tema viral)",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=TEXT_SECONDARY,
+        ).grid(row=3, column=0, sticky="w", pady=(0, 6))
+
+        self.clay_topic_entry = ctk.CTkEntry(
+            f_clay,
+            placeholder_text="Ex: Why 90% of people stay broke... (ou deixe vazio)",
+            fg_color=BG_INPUT,
+            border_color=BORDER_SUBTLE,
+            height=36,
+        )
+        self.clay_topic_entry.grid(row=4, column=0, sticky="ew", pady=(0, 10))
+
+        ctk.CTkLabel(
+            f_clay,
+            text="Bonequinhos 3D de massinha animados por código (Three.js + Remotion) • Custo R$ 0 • Zero cota de imagem • Voz humana grátis.",
+            font=ctk.CTkFont(size=11),
+            text_color=ACCENT_GREEN,
+            wraplength=410,
+            justify="left",
+        ).grid(row=5, column=0, sticky="w")
+
+        self.tab_frames[TAB_CLAY] = f_clay
 
         # -------- ABA 1: PACK TCG (POKÉMON / MAGIC) --------
         f_tcg = ctk.CTkFrame(self.dynamic_area, fg_color="transparent")
@@ -1142,7 +1223,10 @@ class FabricaTKApp(ctk.CTk):
         custom_url = ""
         hint_text = ""
 
-        if tab == TAB_TCG:
+        if tab == TAB_CLAY:
+            modo = "clay3d_rpm"
+            hint_text = self.clay_topic_entry.get().strip()
+        elif tab == TAB_TCG:
             modo = "remotion_tcg"
             hint_text = "pokemon" if "Pok" in self.tcg_game_var.get() else "magic"
         elif tab == TAB_CLONE:
@@ -1169,6 +1253,10 @@ class FabricaTKApp(ctk.CTk):
         cfg["fal_api_key"] = load_animator_key("fal_api_key")
         cfg["video_url_opcional"] = custom_url
         cfg["placar_opcional"] = hint_text
+        if tab == TAB_CLAY:
+            cfg["clay3d_niche"] = CLAY_NICHE_LABEL_TO_KEY.get(self.clay_niche_var.get(), "money_psychology")
+            cfg["clay3d_lang"] = "en-US" if "Ingl" in self.clay_lang_var.get() else "pt-BR"
+            cfg["clay3d_aspect"] = "16:9" if "16:9" in self.clay_aspect_var.get() else "9:16"
         return cfg
 
     def _on_generate_clicked(self) -> None:

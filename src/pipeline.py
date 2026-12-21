@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src import HISTORY_PATH, TEMP_DIR, append_history
+from src.clay3d_engine import run_remotion_clay3d_pipeline
 from src.highlights_engine import run_highlights_pro_pipeline
 from src.meme_frame_engine import run_moldura_viral_pipeline
 from src.remotion_bridge import (
@@ -127,6 +128,40 @@ class FabricaPipeline:
             modo = str(self.config.get("modo_conteudo", "noticia")).strip().lower()
             custom_video_url = str(self.config.get("video_url_opcional") or "").strip()
             placar_texto = str(self.config.get("placar_opcional") or "").strip()
+
+            # ==================== MODO 3D MASSINHA ALTO RPM (THREE.JS + REMOTION EN-US / PT-BR) ====================
+            if modo == "clay3d_rpm":
+                self._check_cancelled()
+                self._progress(1, f"{prefix}1/5 3D Massinha Alto RPM", 0.12)
+                self._log(f"{prefix}Modo 3D Massinha Procedural (100% Original • Custo Zero)...")
+                mp4_path, txt_path, article, script = run_remotion_clay3d_pipeline(
+                    config=self.config,
+                    work_dir=job_dir,
+                    topic_override=placar_texto,
+                    niche_key=str(self.config.get("clay3d_niche") or "money_psychology"),
+                    language=str(self.config.get("clay3d_lang") or "en-US"),
+                    aspect_ratio=str(self.config.get("clay3d_aspect") or "9:16"),
+                    log_cb=self._log,
+                )
+                if self.on_preview:
+                    self.on_preview(article, script)
+                if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
+                    append_history(
+                        url=article.url,
+                        title=article.title,
+                        source=article.source,
+                        output_file=mp4_path.name,
+                        history_path=history_path,
+                    )
+                self._progress(5, f"{prefix}Concluído!", 1.0)
+                return BatchItemResult(
+                    index=batch_index,
+                    success=True,
+                    article=article,
+                    script=script,
+                    mp4_path=mp4_path,
+                    txt_path=txt_path,
+                )
 
             # ==================== MODO CLONAR VÍDEO DE EXEMPLO (SUBIR .MP4 OU LINK -> NOSSA VERSÃO) ====================
             if modo == "clonar_exemplo":

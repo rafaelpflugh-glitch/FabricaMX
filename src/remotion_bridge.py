@@ -110,6 +110,7 @@ def render_remotion_composition(
     output_mp4: Path,
     job_id: str | None = None,
     cleanup_job: bool = True,
+    extra_args: list[str] | None = None,
     log_cb: LogCallback | None = None,
 ) -> Path:
     """Invoca o Remotion CLI em 1080x1920@60fps passando `props` via arquivo JSON."""
@@ -140,6 +141,8 @@ def render_remotion_composition(
         "--concurrency=4",
         "--pixel-format=yuv420p",
     ]
+    if extra_args:
+        cmd.extend(extra_args)
     _log(log_cb, f"[Remotion] Renderizando '{composition_id}' (60fps) -> {output_mp4.name}...")
 
     proc = subprocess.run(

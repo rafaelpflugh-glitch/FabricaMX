@@ -98,3 +98,63 @@ export type ViralQuizFastProps = {
   avatarSrc?: string;
   ctaBottom?: string;
 };
+
+export type ClayMood = "happy" | "shocked" | "sad" | "angry" | "thinking" | "rich" | "danger";
+export type ClaySceneType =
+  | "solo_explainer"
+  | "two_characters"
+  | "money_rain"
+  | "chart_moon"
+  | "chart_crash"
+  | "brain_scan"
+  | "clock_rush"
+  | "spotlight_fact";
+export type ClayPropType =
+  | "coin"
+  | "money_stack"
+  | "brain"
+  | "heart"
+  | "phone"
+  | "clock"
+  | "warning"
+  | "lightbulb"
+  | "rocket"
+  | "shield"
+  | "credit_card";
+export type ClayBgTheme =
+  | "warm_studio"
+  | "dark_money"
+  | "medical_mint"
+  | "danger_crimson"
+  | "deep_violet";
+
+export interface ClaySceneBeat {
+  startSec: number;
+  endSec: number;
+  headline: string;
+  statNumber?: string;
+  mood: ClayMood;
+  sceneType: ClaySceneType;
+  prop: ClayPropType;
+  clayColor: string;
+  secondaryColor?: string;
+  bgTheme: ClayBgTheme;
+}
+
+export type ClayExplainer3DProps = {
+  channelName: string;
+  channelHandle: string;
+  logoSrc?: string;
+  accentColor: string;
+  hookTitle: string;
+  durationSec: number;
+  fps?: number;
+  aspectRatio?: "9:16" | "16:9";
+  scenes: ClaySceneBeat[];
+  words: WordCue[];
+  narrationAudioSrc?: string;
+  musicAudioSrc?: string;
+  musicVolume?: number;
+  sfxWhooshSrc?: string;
+  sfxDingSrc?: string;
+};

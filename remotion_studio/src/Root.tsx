@@ -3,7 +3,8 @@ import { Composition } from "remotion";
 import { ViralShortPro } from "./compositions/ViralShortPro";
 import { TcgPackOpening } from "./compositions/TcgPackOpening";
 import { ViralQuizFast } from "./compositions/ViralQuizFast";
-import { TcgPackOpeningProps, ViralQuizFastProps, ViralShortProProps } from "./types";
+import { ClayExplainer3D } from "./compositions/ClayExplainer3D";
+import { ClayExplainer3DProps, TcgPackOpeningProps, ViralQuizFastProps, ViralShortProProps } from "./types";
 
 const DEFAULT_SHORT_PROPS: ViralShortProProps = {
   channelName: "Vice Radar",
@@ -35,6 +36,18 @@ const DEFAULT_QUIZ_PROPS: ViralQuizFastProps = {
   questionTop: "QUAL DESSES VOCÊ ESCOLHE?",
   options: [],
   durationSec: 12,
+};
+
+const DEFAULT_CLAY3D_PROPS: ClayExplainer3DProps = {
+  channelName: "ClayMind",
+  channelHandle: "@claymindhq",
+  accentColor: "#4ADE80",
+  hookTitle: "WHY 90% STAY BROKE",
+  durationSec: 15,
+  fps: 30,
+  aspectRatio: "9:16",
+  scenes: [],
+  words: [],
 };
 
 export const RemotionRoot: React.FC = () => {
@@ -100,6 +113,28 @@ export const RemotionRoot: React.FC = () => {
             durationInFrames: Math.round(dur * fps),
             width: 1080,
             height: 1920,
+          };
+        }}
+      />
+
+      <Composition
+        id="ClayExplainer3D"
+        component={ClayExplainer3D}
+        width={1080}
+        height={1920}
+        fps={30}
+        durationInFrames={450}
+        defaultProps={DEFAULT_CLAY3D_PROPS}
+        calculateMetadata={({ props }) => {
+          const p = props as ClayExplainer3DProps;
+          const fps = p.fps || 30;
+          const dur = Math.max(5, p.durationSec || 15);
+          const isWide = p.aspectRatio === "16:9";
+          return {
+            fps,
+            durationInFrames: Math.round(dur * fps),
+            width: isWide ? 1920 : 1080,
+            height: isWide ? 1080 : 1920,
           };
         }}
       />
