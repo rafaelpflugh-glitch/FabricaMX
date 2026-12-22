@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 import subprocess
+import wave
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -50,6 +51,61 @@ SUGGESTED_TOPICS = [
 
 VALID_VISUAL_TYPES = {"veo_clip", "card_showcase", "price_chart", "timeline_event", "headline_quote"}
 VALID_SFX = {"whoosh", "pop", "cash"}
+
+
+_FORBIDDEN_DESC_PATTERNS = [
+    (r"\bhigh[-\s]*rpm\b", "high-stakes"),
+    (r"\brpm\b", "market"),
+    (r"\bhigh[-\s]*ctr\b", "compelling"),
+    (r"\bctr\b", ""),
+    (r"\byoutube\s+algorithm\b", "collectors worldwide"),
+    (r"\balgorithm\b", "market"),
+    (r"\bviral\b", "notorious"),
+    (r"\bmonetiz(?:ation|e|ing)\b", "economics"),
+    (r"\bseo[-\s]*optimized\b", ""),
+]
+
+_FABRICATED_OUTLET_RE = re.compile(
+    r"\b(?:new\s+york\s+times|nytimes|bbc(?:\s+news)?|wall\s+street\s+journal|wsj|"
+    r"bloomberg|forbes|cnn|reuters|cnbc|guardian|washington\s+post|"
+    r"associated\s+press|ap\s+news|espn|ign|kotaku|polygon|time\s+magazine)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _sanitize_public_description(desc: str) -> str:
+    """Blinda a descrição pública do YouTube contra jargões internos de canal/monetização."""
+    out = (desc or "").strip()
+    for pat, repl in _FORBIDDEN_DESC_PATTERNS:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+def _sanitize_quote_source(raw_source: str, year: str = "") -> str:
+    """Impede atribuições inventadas de jornais (ex: New York Times, BBC) no card editorial."""
+    clean = (raw_source or "").strip()
+    yr = re.sub(r"[^0-9]", "", year or "")[:4]
+    if not clean or _FABRICATED_OUTLET_RE.search(clean):
+        return f"MARKET REPORT • {yr}" if yr else "VAULT LEDGER • ANALYSIS"
+    return clean[:60]
+
+
+def _wav_duration_sec(wav_path: Path) -> float:
+    with wave.open(str(wav_path), "rb") as wf:
+        rate = wf.getframerate() or 24000
+        return wf.getnframes() / float(rate)
+
+
+def _write_silence_wav(wav_path: Path, duration_sec: float, sample_rate: int = 24000) -> Path:
+    nframes = max(1, int(round(duration_sec * sample_rate)))
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(b"\x00\x00" * nframes)
+    return wav_path
 
 
 def _log(log_cb: LogCallback | None, msg: str) -> None:
@@ -171,7 +227,7 @@ def step1_generate_script(
         else ("Magic: The Gathering" if game_focus == "magic" else "Pokémon TCG & Magic: The Gathering")
     )
 
-    prompt = f"""You are an elite YouTube investigative documentary writer & creative director specializing in the high-RPM collectibles economy ({game_hint}: market bubbles, scams, iconic rarities, grading scandals, historic auctions).
+    prompt = f"""You are an elite YouTube investigative documentary writer & creative director specializing in the collectibles economy ({game_hint}: market bubbles, scams, iconic rarities, grading scandals, historic auctions).
 
 TOPIC: "{topic}"
 
@@ -182,12 +238,13 @@ STRICT REQUIREMENTS:
 2. `cards_to_fetch`: 4 to 6 DISTINCT, REAL, famous card names mentioned in the story (so TCGdex / Scryfall can download unique HD art for every scene without repeating the same card!). Always specify exact edition in `hint_set` (e.g. "Base Set 1999" for 1999 Base Set 1st Edition — NEVER Base Set 2 unless explicitly about Base Set 2). Examples: "Charizard", "Blastoise", "Venusaur", "Pikachu", "Mewtwo", "Black Lotus", "The One Ring", "Mox Sapphire".
 3. NEVER repeat the exact same `card_name` across multiple scenes — assign a different relevant card from `cards_to_fetch` to each scene that displays a card, and alternate editorial layouts (`timeline_event`, `headline_quote`, `price_chart`, `veo_clip`).
 4. Every `price_chart` scene MUST include `chart_title` and `chart_points` with 5 chronological points: `[{{"label": "2016", "value": 15000}}, ...]`. MATH RULE: If the narration mentions a percentage gain or drop, it MUST be mathematically IDENTICAL to `round(((last_value - first_value) / first_value) * 100)` of your `chart_points`!
-5. Every `card_showcase` scene MUST specify `card_name` matching one item in `cards_to_fetch`, plus `price_badge` (e.g. `"$420,000"`).
-6. `youtube_metadata`:
-   - `titles`: EXACTLY 3 high-CTR documentary titles in English;
-   - `description`: SEO-optimized EN-US description (do NOT invent fake 00:10 chapter timestamps — we auto-inject exact real `CHAPTERS:` from `timeline.json`!) with a clean affiliate links block (`[AFFILIATE_EBAY_LINK]`, `[AFFILIATE_TCGPLAYER_LINK]`, `[AFFILIATE_CARD_SLEEVES_LINK]`);
-   - `tags`: 10 high-RPM English YouTube tags;
-   - `thumbnail_prompt`: 1 clean, ultra-high-CTR YouTube thumbnail prompt (max 3 visual elements, dramatic lighting, no clutter).
+5. Every `card_showcase` scene MUST specify `card_name` matching one item in `cards_to_fetch`, plus `price_badge` (e.g. `"$420,000"`). For `price_chart`, `timeline_event`, and `headline_quote` scenes, leave `price_badge` empty `""` unless directly highlighting a single card's dollar price.
+6. `quote_source` INTEGRITY RULE: NEVER invent or fabricate quotes or attributions from real newspapers/outlets (NEVER write "The New York Times", "BBC News", "Wall Street Journal", "Bloomberg", "Forbes", "CNN", "Reuters", etc.). ALWAYS use `"VAULT LEDGER • ANALYSIS"` or `"MARKET REPORT • <YEAR>"` (or `"AUCTION ARCHIVE • <YEAR>"`) in `quote_source`.
+7. `youtube_metadata`:
+   - `titles`: EXACTLY 3 compelling documentary titles in English;
+   - `description`: Clean, viewer-facing EN-US YouTube description (do NOT invent fake 00:10 chapter timestamps — we auto-inject exact real `CHAPTERS:` from `timeline.json`!) with a clean affiliate links block (`[AFFILIATE_EBAY_LINK]`, `[AFFILIATE_TCGPLAYER_LINK]`, `[AFFILIATE_CARD_SLEEVES_LINK]`). STRICTLY FORBIDDEN inside the public description: internal creator/monetization jargon like "high-RPM", "RPM", "CTR", "viral", "algorithm", "monetization", "SEO". Write purely for viewers and collectors.
+   - `tags`: 10 relevant English YouTube tags for collectibles & TCG history;
+   - `thumbnail_prompt`: 1 clean, dramatic YouTube thumbnail prompt (max 3 visual elements, moody spotlighting, no clutter).
 
 Respond ONLY with valid JSON matching this exact schema:
 {{
@@ -289,7 +346,7 @@ Respond ONLY with valid JSON matching this exact schema:
                 "price_badge": str(sc.get("price_badge") or "").strip()[:24],
                 "year": str(sc.get("year") or "").strip()[:12],
                 "highlight_phrase": str(sc.get("highlight_phrase") or "").strip()[:80],
-                "quote_source": str(sc.get("quote_source") or "").strip()[:60],
+                "quote_source": _sanitize_quote_source(str(sc.get("quote_source") or ""), str(sc.get("year") or "")),
                 "chart_title": str(sc.get("chart_title") or "").strip()[:64],
                 "chart_points": sc.get("chart_points") if isinstance(sc.get("chart_points"), list) else [],
                 "sfx": sfx,
@@ -297,6 +354,11 @@ Respond ONLY with valid JSON matching this exact schema:
         )
     if not clean_scenes:
         raise RuntimeError("A IA não retornou cenas válidas no roteiro.")
+
+    ym = script_data.get("youtube_metadata") or {}
+    if isinstance(ym, dict) and ym.get("description"):
+        ym["description"] = _sanitize_public_description(str(ym["description"]))
+        script_data["youtube_metadata"] = ym
 
     script_data["scenes"] = clean_scenes
     script_data["pilot_60s"] = bool(pilot_60s)
@@ -352,7 +414,7 @@ def _save_youtube_metadata_txt(
 ) -> Path:
     ym = script_data.get("youtube_metadata") or {}
     titles = ym.get("titles") or [script_data.get("title") or "TCG Documentary"]
-    desc = str(ym.get("description") or "").strip()
+    desc = _sanitize_public_description(str(ym.get("description") or "").strip())
     # Remove eventuais timestamps fictícios gerados pela IA na descrição para evitar duplicidade
     desc = re.sub(r"(?im)^(?:chapters?:?\s*\n)?(?:\d{1,2}:\d{2}\s+.*\n?)+", "", desc).strip()
     chapters_block = _build_chapters_block(timeline)
@@ -721,8 +783,8 @@ def _build_staged_doc_props(
         needs_card = vtype == "card_showcase" or (vtype == "veo_clip" and not veo_rel)
         card_meta = _lookup_distinct_card(str(sc.get("card_name") or ""), prefer_unused=True) if needs_card else {}
 
-        price_badge = str(sc.get("price_badge") or "").strip()
-        if not price_badge and card_meta.get("priceUsd"):
+        price_badge = str(sc.get("price_badge") or "").strip() if vtype in ("card_showcase", "veo_clip") else ""
+        if vtype == "card_showcase" and not price_badge and card_meta.get("priceUsd"):
             price_badge = f"${float(card_meta['priceUsd']):,.2f}"
 
         rem_scenes.append(
@@ -736,7 +798,7 @@ def _build_staged_doc_props(
                 "subtext": str(sc.get("subtext") or ""),
                 "year": str(sc.get("year") or ""),
                 "highlightPhrase": str(sc.get("highlight_phrase") or ""),
-                "quoteSource": str(sc.get("quote_source") or ""),
+                "quoteSource": _sanitize_quote_source(str(sc.get("quote_source") or ""), str(sc.get("year") or "")),
                 "veoSrc": veo_rel,
                 "cardSrc": str(card_meta.get("relSrc") or fallback_card_rel) if needs_card else "",
                 "cardName": str(card_meta.get("name") or sc.get("card_name") or ""),
@@ -840,9 +902,13 @@ def step4_export_short_9x16(
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
+    real_main_dur = _wav_duration_sec(trimmed_main) if trimmed_main.exists() else cut_sec
     cta_text = "Watch the full investigation on our channel."
-    cta_dur = 2.4
+    cta_pad_before = 0.25
+    cta_pad_after = 1.25
+    cta_dur = 3.6
     short_narr_wav = trimmed_main
+    total_short_sec = round(real_main_dur + cta_dur, 2)
     try:
         voice_choice = str(timeline.get("voice") or "doc_charon")
         cta_cfg = {
@@ -868,9 +934,16 @@ def step4_export_short_9x16(
             timeout=25,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        real_cta_audio_dur = _wav_duration_sec(cta_norm)
+        gap_wav = _write_silence_wav(audio_dir / "_short_cta_gap.wav", cta_pad_before)
+        tail_wav = _write_silence_wav(audio_dir / "_short_cta_tail.wav", cta_pad_after)
+
         concat_f = audio_dir / "_short_concat.txt"
         concat_f.write_text(
-            f"file '{trimmed_main.resolve().as_posix()}'\nfile '{cta_norm.resolve().as_posix()}'\n",
+            f"file '{trimmed_main.resolve().as_posix()}'\n"
+            f"file '{gap_wav.resolve().as_posix()}'\n"
+            f"file '{cta_norm.resolve().as_posix()}'\n"
+            f"file '{tail_wav.resolve().as_posix()}'\n",
             encoding="utf-8",
         )
         merged_short = audio_dir / "narration_short.wav"
@@ -883,12 +956,17 @@ def step4_export_short_9x16(
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         short_narr_wav = merged_short
-        cta_dur = max(2.2, cta_d + 0.35)
+        real_merged_dur = _wav_duration_sec(merged_short)
+        cta_dur = max(3.2, cta_pad_before + max(cta_d, real_cta_audio_dur) + cta_pad_after)
+        total_short_sec = round(max(real_merged_dur + 0.15, real_main_dur + cta_dur), 2)
+        _log(
+            log_cb,
+            f"[Short9x16] CTA real medido: {real_cta_audio_dur:.2f}s + {cta_pad_after:.2f}s respiro -> total {total_short_sec:.2f}s (sem corte!).",
+        )
     except Exception as exc:
-        _log(log_cb, f"[Short9x16] Aviso ao gerar voz do CTA final ({exc}); mantendo card visual de 2.4s.")
+        _log(log_cb, f"[Short9x16] Aviso ao gerar voz do CTA final ({exc}); mantendo card visual de 3.6s.")
 
-    total_short_sec = round(cut_sec + cta_dur, 2)
-    _log(log_cb, f"[Short9x16] Corte limpo no fim de cena completa em {cut_sec:.1f}s + CTA final ({total_short_sec:.1f}s total)!")
+    _log(log_cb, f"[Short9x16] Corte limpo no fim de cena completa em {real_main_dur:.1f}s + CTA final ({total_short_sec:.1f}s total)!")
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     job_id = f"docshort_{stamp}"
@@ -897,7 +975,7 @@ def step4_export_short_9x16(
         job_id=job_id,
         max_duration_sec=total_short_sec,
         override_narration_path=short_narr_wav,
-        closing_cta_start_sec=cut_sec,
+        closing_cta_start_sec=real_main_dur,
         closing_cta_text="WATCH THE FULL INVESTIGATION ON OUR CHANNEL",
     )
     out_mp4 = project_dir / "output" / f"short_9x16_{int(round(total_short_sec))}s_{stamp}.mp4"
