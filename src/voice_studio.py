@@ -42,6 +42,8 @@ GEMINI_TTS_MODELS = [
 GEMINI_VOICES = {
     "doc_charon": "Charon",
     "doc_puck": "Puck",
+    "pack_leda": "Leda",
+    "pack_puck": "Puck",
     "masculino_energetico": "Puck",
     "masculino_grave": "Charon",
     "masculino_calmo": "Orus",
@@ -657,6 +659,209 @@ def generate_doc_suspense_bed(out_wav: Path, duration_sec: float = 36.0) -> Path
         # Fade geral nas extremidades do loop
         loop_env = min(1.0, t / 0.8) * min(1.0, (duration_sec - t) / 0.8)
         sample = (pad * bar_env * 0.45 + pulse * 0.35) * loop_env
+        struct.pack_into("<h", buf, i * 2, int(max(-0.88, min(0.88, sample)) * 32767))
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(buf)
+    return out_wav
+
+
+def generate_pack_sfx_pack(out_dir: Path) -> dict[str, Path]:
+    """
+    Sintetiza os 5 efeitos sonoros exclusivos do Pack Opening 65s (100% sem copyright):
+    - `pack_rip`: rasgo crocante de booster foil (~0.55s)
+    - `card_flip`: flick rápido de carta virando em 3D (~0.24s)
+    - `cash_chime`: sino metálico positivo de dólar para hits (~0.62s)
+    - `sad_thud`: batida grave divertida para cartas baratas/bust (~0.42s)
+    - `riser`: tensão crescente / drumroll antes da 5ª carta Chase (~1.9s)
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    two_pi = 2.0 * math.pi
+    result: dict[str, Path] = {}
+
+    # 1) pack_rip.wav (0.55s — foil crackle + tear sweep)
+    rip_p = out_dir / "pack_rip.wav"
+    if not rip_p.exists():
+        n_samp = int(sr * 0.55)
+        buf = bytearray(n_samp * 2)
+        seed = 4242
+        prev = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            frac = i / max(1, n_samp - 1)
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            # Filtro passa-alta simples para textura crocante de embalagem metalizada
+            hp = noise - 0.72 * prev
+            prev = noise
+            crackle = 1.0 if ((i // 110) % 3 != 0) else 0.35
+            env = (math.sin(math.pi * frac) ** 0.7) * (1.0 - 0.25 * frac)
+            val = max(-0.92, min(0.92, hp * crackle * env * 0.75))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(rip_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["pack_rip"] = rip_p
+
+    # 2) card_flip.wav (0.24s — snap rápido + ar)
+    flip_p = out_dir / "card_flip.wav"
+    if not flip_p.exists():
+        n_samp = int(sr * 0.24)
+        buf = bytearray(n_samp * 2)
+        seed = 9091
+        lp = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            frac = i / max(1, n_samp - 1)
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            lp = lp + 0.28 * (noise - lp)
+            env = math.sin(math.pi * frac) ** 1.3
+            snap = 0.38 * math.sin(two_pi * (280.0 + 720.0 * frac) * t) * math.exp(-t * 18.0)
+            val = max(-0.9, min(0.9, (lp * 0.65 * env + snap) * 0.85))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(flip_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["card_flip"] = flip_p
+
+    # 3) cash_chime.wav (0.64s — acorde alegre brilhante de dinheiro/hit)
+    chime_p = out_dir / "cash_chime.wav"
+    if not chime_p.exists():
+        n_samp = int(sr * 0.64)
+        buf = bytearray(n_samp * 2)
+        notes = (1046.50, 1318.51, 1567.98, 2093.00)  # C6 E6 G6 C7
+        for i in range(n_samp):
+            t = i / sr
+            val = 0.0
+            for ni, freq in enumerate(notes):
+                nt = t - ni * 0.045
+                if nt >= 0.0:
+                    env = math.exp(-nt * 7.2) * min(1.0, nt * 240.0)
+                    val += 0.24 * (math.sin(two_pi * freq * nt) + 0.25 * math.sin(two_pi * freq * 2.0 * nt)) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.92, min(0.92, val)) * 32767))
+        with wave.open(str(chime_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["cash_chime"] = chime_p
+
+    # 4) sad_thud.wav (0.42s — queda curta engraçada para carta barata)
+    thud_p = out_dir / "sad_thud.wav"
+    if not thud_p.exists():
+        n_samp = int(sr * 0.42)
+        buf = bytearray(n_samp * 2)
+        for i in range(n_samp):
+            t = i / sr
+            freq = 185.0 * math.exp(-t * 3.8) + 62.0
+            env = math.exp(-t * 7.5) * min(1.0, t * 180.0)
+            val = (0.72 * math.sin(two_pi * freq * t) + 0.18 * math.sin(two_pi * freq * 1.5 * t)) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.9, min(0.9, val)) * 32767))
+        with wave.open(str(thud_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["sad_thud"] = thud_p
+
+    # 5) riser.wav (1.90s — crescendo cinematográfico + batida acelerando antes da Carta 5!)
+    riser_p = out_dir / "riser.wav"
+    if not riser_p.exists():
+        dur_r = 1.90
+        n_samp = int(sr * dur_r)
+        buf = bytearray(n_samp * 2)
+        seed = 7777
+        lp = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            frac = i / max(1, n_samp - 1)
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            alpha = 0.03 + 0.34 * (frac ** 1.6)
+            lp = lp + alpha * (noise - lp)
+            # Pulso acelerando tipo drumroll (de 4Hz até 14Hz)
+            pulse_phase = two_pi * (4.0 * t + 5.0 * t * t / dur_r)
+            pulse = 0.5 + 0.5 * math.sin(pulse_phase)
+            sweep = 0.38 * math.sin(two_pi * (110.0 + 420.0 * (frac ** 1.8)) * t)
+            tail_fade = min(1.0, (dur_r - t) / 0.08)
+            env = (frac ** 1.35) * tail_fade
+            val = max(-0.92, min(0.92, (lp * 0.65 + sweep) * (0.55 + 0.45 * pulse) * env * 0.95))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(riser_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["riser"] = riser_p
+
+    return result
+
+
+def generate_lofi_cozy_bed(out_wav: Path, duration_sec: float = 32.0) -> Path:
+    """
+    Gera uma trilha instrumental cozy lo-fi / upbeat quente (100% original, loopável em 32s).
+    Progressão de piano elétrico suave (Fmaj7 -> Em7 -> Dm7 -> Cmaj7) com pulso leve a 90 BPM.
+    Ideal para rodar em ~10% de volume sob narração de Pack Opening.
+    """
+    if out_wav.exists() and out_wav.stat().st_size > 100_000:
+        return out_wav
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    n_samp = int(sr * duration_sec)
+    two_pi = 2.0 * math.pi
+    buf = bytearray(n_samp * 2)
+
+    chords = [
+        (174.61, 220.00, 261.63, 329.63),  # Fmaj7
+        (164.81, 196.00, 246.94, 293.66),  # Em7
+        (146.83, 174.61, 220.00, 261.63),  # Dm7
+        (130.81, 164.81, 196.00, 246.94),  # Cmaj7
+    ]
+    bar_s = duration_sec / len(chords)  # 8s per chord (3 bars of 90 BPM = 2s/bar x 4)
+    beat_s = 60.0 / 90.0  # 0.6667s
+
+    for i in range(n_samp):
+        t = i / sr
+        bar_idx = min(len(chords) - 1, int(t / bar_s))
+        local_t = t - bar_idx * bar_s
+        fade_in = min(1.0, local_t / 0.35)
+        fade_out = min(1.0, (bar_s - local_t) / 0.45)
+        bar_env = fade_in * fade_out
+
+        # Acorde estilo Rhodes quente com leve tremolo cozy
+        trem = 0.88 + 0.12 * math.sin(two_pi * 2.2 * t)
+        chord = chords[bar_idx]
+        keys = 0.0
+        for fi, f in enumerate(chord):
+            w = 0.26 if fi == 0 else 0.16
+            keys += w * (math.sin(two_pi * f * t) + 0.14 * math.sin(two_pi * f * 2.0 * t)) * trem
+
+        # Kick macio no beat 1 e 3, estalo leve tipo rimshot no beat 2 e 4
+        beat_idx = int(t / beat_s) % 4
+        bt = t % beat_s
+        perc = 0.0
+        if beat_idx in (0, 2):
+            kick_f = 95.0 * math.exp(-bt * 24.0) + 48.0
+            perc = 0.28 * math.sin(two_pi * kick_f * bt) * math.exp(-bt * 16.0)
+        else:
+            perc = 0.11 * math.sin(two_pi * 520.0 * bt) * math.exp(-bt * 38.0)
+
+        # Arpejo doce bem sutil nas notas do acorde
+        arp_step = int(t / (beat_s * 0.5)) % len(chord)
+        at = t % (beat_s * 0.5)
+        arp = 0.08 * math.sin(two_pi * (chord[arp_step] * 2.0) * at) * math.exp(-at * 9.0)
+
+        loop_env = min(1.0, t / 0.5) * min(1.0, (duration_sec - t) / 0.5)
+        sample = (keys * bar_env * 0.48 + perc + arp) * loop_env
         struct.pack_into("<h", buf, i * 2, int(max(-0.88, min(0.88, sample)) * 32767))
 
     with wave.open(str(out_wav), "wb") as wf:

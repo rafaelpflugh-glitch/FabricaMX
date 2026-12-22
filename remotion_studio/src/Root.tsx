@@ -1,8 +1,9 @@
 import React from "react";
 import { Composition } from "remotion";
+import { PackOpening65s } from "./compositions/PackOpening65s";
 import { TcgDoc16x9 } from "./compositions/TcgDoc16x9";
 import { TcgDocShort9x16 } from "./compositions/TcgDocShort9x16";
-import { TcgDocProps } from "./types";
+import { PackOpening65sProps, TcgDocProps } from "./types";
 
 const DEFAULT_DOC_PROPS: TcgDocProps = {
   title: "The $3.5M Fake Pokémon Box Scam",
@@ -14,9 +15,45 @@ const DEFAULT_DOC_PROPS: TcgDocProps = {
   words: [],
 };
 
+const DEFAULT_PACK_PROPS: PackOpening65sProps = {
+  game: "pokemon",
+  setName: "Pokémon 151",
+  hookTitle: "$14.99 POKÉMON 151 PACK",
+  packCostUsd: 14.99,
+  totalPulledUsd: 42.5,
+  netPnlUsd: 27.51,
+  durationSec: 65,
+  fps: 30,
+  cards: [],
+  segments: [],
+  words: [],
+  hostMedia: {},
+};
+
 export const RemotionRoot: React.FC = () => {
   return (
     <>
+      <Composition
+        id="PackOpening65s"
+        component={PackOpening65s}
+        width={1080}
+        height={1920}
+        fps={30}
+        durationInFrames={1950}
+        defaultProps={DEFAULT_PACK_PROPS}
+        calculateMetadata={({ props }) => {
+          const p = props as PackOpening65sProps;
+          const fps = p.fps || 30;
+          const dur = Math.max(60, p.durationSec || 65);
+          return {
+            fps,
+            durationInFrames: Math.round(dur * fps),
+            width: 1080,
+            height: 1920,
+          };
+        }}
+      />
+
       <Composition
         id="TcgDoc16x9"
         component={TcgDoc16x9}

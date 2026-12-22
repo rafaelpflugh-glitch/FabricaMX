@@ -39,3 +39,6 @@ remotion_studio/out/
 
 # Projetos gerados localmente (vídeos 16:9, shorts e áudios pesados)
 projects/
+assets/host/*.mp4
+assets/host/*.mov
+assets/host/*.webm

@@ -55,3 +55,51 @@ export type TcgDocProps = {
   closingCtaStartSec?: number;
   closingCtaText?: string;
 };
+
+export interface PackHostAsset {
+  src: string;
+  isVideo: boolean;
+}
+
+export interface PackCardItem {
+  name: string;
+  setName: string;
+  rarity: string;
+  priceUsd: number;
+  imageSrc: string;
+  isChase?: boolean;
+}
+
+export type PackSegmentKind =
+  | "intro"
+  | "opening_cut"
+  | "card"
+  | "chase_suspense"
+  | "card_chase"
+  | "outro";
+
+export interface PackSegment {
+  kind: PackSegmentKind;
+  startSec: number;
+  endSec: number;
+  cardIndex: number;
+}
+
+export type PackOpening65sProps = {
+  game: "pokemon" | "magic";
+  setName: string;
+  hookTitle: string;
+  packCostUsd: number;
+  totalPulledUsd: number;
+  netPnlUsd: number;
+  durationSec: number;
+  fps?: number;
+  cards: PackCardItem[];
+  segments: PackSegment[];
+  words: WordCue[];
+  hostMedia: Record<string, PackHostAsset>;
+  narrationAudioSrc?: string;
+  musicAudioSrc?: string;
+  musicVolume?: number;
+  sfx?: Record<string, string>;
+};
