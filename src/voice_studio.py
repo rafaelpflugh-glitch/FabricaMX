@@ -40,6 +40,8 @@ GEMINI_TTS_MODELS = [
 
 # Vozes expressivas nativas do Gemini TTS (funcionam perfeitamente em PT-BR, EN-US e ES-MX)
 GEMINI_VOICES = {
+    "doc_charon": "Charon",
+    "doc_puck": "Puck",
     "masculino_energetico": "Puck",
     "masculino_grave": "Charon",
     "masculino_calmo": "Orus",
@@ -50,6 +52,8 @@ GEMINI_VOICES = {
 
 # Direção curta de atuação (curta para o Gemini TTS nunca ler a instrução em voz alta!)
 GEMINI_STYLE_PROMPTS = {
+    "doc_charon": "Read calmly and authoritatively like a premium Netflix finance and collectibles documentary narrator in American English:",
+    "doc_puck": "Read sharply and engagingly like a top YouTube investigative documentary host in American English:",
     "feminino_criadora_br": "Say warmly and naturally like a 24-year-old Brazilian creator talking casually to her phone:",
     "feminino_energetico": "Say energetically and naturally in casual Brazilian Portuguese:",
     "masculino_energetico": "Say dynamically and naturally in Brazilian Portuguese:",
@@ -370,11 +374,13 @@ def synthesize_pro_voice(
     if prov in ("auto", "gemini_tts"):
         try:
             wav_p = work_dir / "narration_gemini.wav"
-            v_name = GEMINI_VOICES.get(voice_style, "Puck")
-            if idioma.lower().startswith("en"):
-                style_hint = "Speak in casual, candid American English like a 24-year-old creator recording a spontaneous TikTok on their phone:"
+            v_name = GEMINI_VOICES.get(voice_style, "Charon")
+            if voice_style in GEMINI_STYLE_PROMPTS and voice_style.startswith("doc_"):
+                style_hint = GEMINI_STYLE_PROMPTS[voice_style]
+            elif idioma.lower().startswith("en"):
+                style_hint = "Read clearly and engagingly as an American documentary narrator:"
             elif idioma.lower().startswith("es"):
-                style_hint = "Habla en español mexicano súper natural y espontáneo como creadora grabando un TikTok con su celular:"
+                style_hint = "Habla en español mexicano súper natural y espontáneo:"
             else:
                 style_hint = GEMINI_STYLE_PROMPTS.get(
                     voice_style,
@@ -539,3 +545,108 @@ def synthesize_beat_synced_audio(
     total_dur = probe_audio_duration(final_wav)
     _log(log_cb, f"[VoiceStudio] Áudio sincronizado em {len(beats)} blocos exatos ({total_dur:.1f}s — zero drift)!")
     return final_wav, total_dur, beat_spans, all_words
+
+
+def generate_doc_sfx_pack(out_dir: Path) -> dict[str, Path]:
+    """Sintetiza 3 SFX elegantes de documentário (`whoosh`, `pop`, `cash`) sem copyright."""
+    base_sfx = generate_sfx_pack(out_dir)
+    sr = 24000
+    two_pi = 2.0 * math.pi
+
+    # Pop editorial suave (0.18s — entrada de timeline / destaque marca-texto)
+    pop_p = out_dir / "sfx_pop.wav"
+    if not pop_p.exists():
+        n_samp = int(sr * 0.18)
+        buf = bytearray(n_samp * 2)
+        for i in range(n_samp):
+            t = i / sr
+            freq = 360.0 + 420.0 * math.exp(-t * 28.0)
+            env = math.exp(-t * 24.0) * min(1.0, t * 240.0)
+            val = 0.72 * math.sin(two_pi * freq * t) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.9, min(0.9, val)) * 32767))
+        with wave.open(str(pop_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+
+    # Cash / Market chime limpo (0.58s — gráficos de preço / selos de dólar)
+    cash_p = out_dir / "sfx_cash.wav"
+    if not cash_p.exists():
+        n_samp = int(sr * 0.58)
+        buf = bytearray(n_samp * 2)
+        for i in range(n_samp):
+            t = i / sr
+            val = 0.0
+            for idx_n, freq in enumerate((1318.51, 1975.53, 2637.02)):  # E6 B6 E7
+                nt = t - idx_n * 0.045
+                if nt >= 0:
+                    env = math.exp(-nt * 8.5) * min(1.0, nt * 220.0)
+                    val += 0.28 * math.sin(two_pi * freq * nt) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.9, min(0.9, val)) * 32767))
+        with wave.open(str(cash_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+
+    return {
+        "whoosh": base_sfx["whoosh"],
+        "pop": pop_p,
+        "cash": cash_p,
+    }
+
+
+def generate_doc_suspense_bed(out_wav: Path, duration_sec: float = 36.0) -> Path:
+    """
+    Gera uma trilha instrumental sutil de documentário investigativo/mercado (loopável, 100% original).
+    Acorde menor cinematográfico (D minor 9) com sub-pulso suave — feita para rodar em ~10% de volume.
+    """
+    if out_wav.exists() and out_wav.stat().st_size > 100_000:
+        return out_wav
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    n_samp = int(sr * duration_sec)
+    two_pi = 2.0 * math.pi
+    buf = bytearray(n_samp * 2)
+
+    # Progressão calma de 4 compassos (Dm -> Bbmaj7 -> F -> A7sus4) em loop perfeito de 36s (9s cada)
+    chords = [
+        (73.42, 146.83, 220.00, 261.63, 329.63),  # Dm9
+        (58.27, 116.54, 174.61, 220.00, 293.66),  # Bbmaj7
+        (87.31, 174.61, 220.00, 261.63, 349.23),  # Fmaj
+        (55.00, 110.00, 164.81, 220.00, 293.66),  # Asus4
+    ]
+    bar_s = duration_sec / len(chords)
+
+    for i in range(n_samp):
+        t = i / sr
+        bar_idx = min(len(chords) - 1, int(t / bar_s))
+        local_t = t - bar_idx * bar_s
+        # Crossfade suave entre acordes para loop contínuo sem clique
+        fade_in = min(1.0, local_t / 1.2)
+        fade_out = min(1.0, (bar_s - local_t) / 1.2)
+        bar_env = fade_in * fade_out
+
+        # Pulso sutil de relógio investigativo (100 BPM = 0.6s)
+        pulse_t = t % 0.6
+        pulse = 0.22 * math.exp(-pulse_t * 14.0) * math.sin(two_pi * 65.0 * pulse_t)
+
+        freqs = chords[bar_idx]
+        pad = 0.0
+        for fi, f in enumerate(freqs):
+            w = 0.24 if fi == 0 else (0.14 if fi < 3 else 0.07)
+            detune = 1.0 + (0.0012 if fi % 2 else -0.0012)
+            pad += w * math.sin(two_pi * f * detune * t)
+
+        # Fade geral nas extremidades do loop
+        loop_env = min(1.0, t / 0.8) * min(1.0, (duration_sec - t) / 0.8)
+        sample = (pad * bar_env * 0.45 + pulse * 0.35) * loop_env
+        struct.pack_into("<h", buf, i * 2, int(max(-0.88, min(0.88, sample)) * 32767))
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(buf)
+    return out_wav

@@ -16,10 +16,10 @@ from src import BASE_DIR
 SECRETS_PATH = BASE_DIR / "secrets.json"
 
 GEMINI_MODELS = [
-    "gemini-flash-latest",
     "gemini-flash-lite-latest",
-    "gemini-3.8-flash",
+    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
 ]
 DEFAULT_GEMINI_MODEL = GEMINI_MODELS[0]
 
@@ -161,29 +161,15 @@ def generate_text_llm(
     if is_gemini_active(config):
         api_key = str(config.get("gemini_api_key") or "").strip() or load_gemini_api_key()
         model = str(config.get("gemini_modelo") or DEFAULT_GEMINI_MODEL).strip()
-        try:
-            return _call_gemini_rest(
-                prompt=prompt,
-                model=model,
-                api_key=api_key,
-                expect_json=expect_json,
-                temperature=temperature,
-                max_tokens=max(8192, max_tokens),
-                timeout=min(timeout, 48),
-            )
-        except RuntimeError as exc:
-            # Se a chave for inválida (401/403), informa o usuário imediatamente;
-            # em caso de timeout/503/429 da API, faz fallback automático para o Ollama Local se disponível!
-            msg = str(exc)
-            if "inválida" in msg or "permissão" in msg:
-                raise
-            try:
-                ollama_url = str(config.get("ollama_url", "http://localhost:11434"))
-                ping = requests.get(f"{ollama_url.rstrip('/')}/api/tags", timeout=2)
-                if ping.status_code != 200:
-                    raise exc
-            except Exception:
-                raise exc
+        return _call_gemini_rest(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            expect_json=expect_json,
+            temperature=temperature,
+            max_tokens=max(4096, max_tokens),
+            timeout=min(max(timeout, 45), 75),
+        )
 
     # Ollama Local
     ollama_url = str(config.get("ollama_url", "http://localhost:11434"))

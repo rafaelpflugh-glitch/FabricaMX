@@ -7,13 +7,204 @@ preços reais atualizados e ZERO custo de IA para buscar imagens!
 from __future__ import annotations
 
 import random
+import re
 from pathlib import Path
 from typing import Any
 
 import requests
 
-HEADERS = {"User-Agent": "FabricaTK-Studio/1.0 (https://github.com/rafaelpflugh-glitch/FabricaMX)"}
+HEADERS = {"User-Agent": "FabricaTK-TCGDoc/2.0 (https://github.com/rafaelpflugh-glitch/FabricaMX)"}
 USD_TO_BRL = 5.75
+
+
+def _safe_slug(name: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", (name or "card").strip().lower()).strip("_")
+    return s[:48] or "card"
+
+
+def fetch_card_by_name(
+    card_name: str,
+    game: str,
+    out_dir: Path,
+    hint_set: str = "",
+) -> dict[str, Any] | None:
+    """
+    Busca UMA carta específica oficial em HD + preço real em USD:
+    - Magic: Scryfall API (`/cards/named?fuzzy=` + fallback `/cards/search`)
+    - Pokémon: TCGdex API (`/v2/en/cards?name=` com prioridade para versões icônicas/holo + preço TCGplayer)
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clean_name = (card_name or "").strip()
+    if not clean_name:
+        return None
+    slug = _safe_slug(clean_name)
+    g = (game or "pokemon").strip().lower()
+
+    if "magic" in g or g == "mtg":
+        return _fetch_single_magic_card(clean_name, slug, out_dir, hint_set=hint_set)
+    res = _fetch_single_pokemon_card(clean_name, slug, out_dir, hint_set=hint_set)
+    if res:
+        return res
+    # Se o roteiro misturou os dois jogos e marcou errado, tenta Scryfall como plano B
+    return _fetch_single_magic_card(clean_name, slug, out_dir, hint_set=hint_set)
+
+
+def _fetch_single_magic_card(
+    card_name: str,
+    slug: str,
+    out_dir: Path,
+    hint_set: str = "",
+) -> dict[str, Any] | None:
+    card_obj = None
+    try:
+        r = requests.get(
+            "https://api.scryfall.com/cards/named",
+            params={"fuzzy": card_name},
+            headers=HEADERS,
+            timeout=15,
+        )
+        if r.status_code == 200:
+            card_obj = r.json()
+    except Exception:
+        card_obj = None
+
+    if not card_obj:
+        try:
+            r2 = requests.get(
+                "https://api.scryfall.com/cards/search",
+                params={"q": f'"{card_name}" has:image', "order": "usd", "dir": "desc"},
+                headers=HEADERS,
+                timeout=15,
+            )
+            if r2.status_code == 200:
+                data = r2.json().get("data") or []
+                if data:
+                    card_obj = data[0]
+        except Exception:
+            card_obj = None
+
+    if not card_obj:
+        return None
+
+    uris = card_obj.get("image_uris") or ((card_obj.get("card_faces") or [{}])[0].get("image_uris") or {})
+    img_url = uris.get("large") or uris.get("png") or uris.get("normal") or ""
+    if not img_url:
+        return None
+
+    ext = ".png" if img_url.lower().endswith(".png") else ".jpg"
+    img_path = out_dir / f"mtg_{slug}{ext}"
+    resp = requests.get(img_url, headers=HEADERS, timeout=20)
+    if resp.status_code != 200:
+        return None
+    img_path.write_bytes(resp.content)
+
+    prices = card_obj.get("prices") or {}
+    usd = float(prices.get("usd") or prices.get("usd_foil") or 0.0)
+    return {
+        "query": card_name,
+        "name": str(card_obj.get("name") or card_name),
+        "game": "magic",
+        "setName": str(card_obj.get("set_name") or hint_set or "Magic: The Gathering"),
+        "year": str(card_obj.get("released_at") or "")[:4],
+        "rarity": str(card_obj.get("rarity") or "RARE").upper(),
+        "priceUsd": round(usd, 2),
+        "imagePath": str(img_path),
+    }
+
+
+def _fetch_single_pokemon_card(
+    card_name: str,
+    slug: str,
+    out_dir: Path,
+    hint_set: str = "",
+) -> dict[str, Any] | None:
+    # Remove sufixos como "(Base Set)" ou "1st Edition" da query na TCGdex
+    query_core = re.sub(r"\([^)]*\)", "", card_name)
+    query_core = re.sub(r"\b(1st edition|shadowless|base set|holo|psa\s*\d+|vmax|illustrator)\b", "", query_core, flags=re.I).strip()
+    query_core = query_core or card_name
+
+    candidates: list[dict[str, Any]] = []
+    try:
+        r = requests.get(
+            "https://api.tcgdex.net/v2/en/cards",
+            params={"name": query_core},
+            headers=HEADERS,
+            timeout=15,
+        )
+        if r.status_code == 200 and isinstance(r.json(), list):
+            candidates = [c for c in r.json() if c.get("image")]
+    except Exception:
+        candidates = []
+
+    if not candidates and " " in query_core:
+        first_word = query_core.split()[0]
+        try:
+            r2 = requests.get(
+                "https://api.tcgdex.net/v2/en/cards",
+                params={"name": first_word},
+                headers=HEADERS,
+                timeout=15,
+            )
+            if r2.status_code == 200 and isinstance(r2.json(), list):
+                candidates = [c for c in r2.json() if c.get("image")]
+        except Exception:
+            candidates = []
+
+    if not candidates:
+        return None
+
+    # Prioriza versões clássicas (base1) se mencionado "base" ou "1999", senão cartas de sets modernos de alto valor
+    hint_low = f"{card_name} {hint_set}".lower()
+    chosen = candidates[0]
+    if any(k in hint_low for k in ("base", "1999", "shadowless", "1st")):
+        base_hits = [c for c in candidates if str(c.get("id", "")).startswith("base")]
+        if base_hits:
+            chosen = base_hits[0]
+    else:
+        # Prefere sets recentes populares (sv / swsh) que têm arte ultra nítida em alta resolução
+        modern_hits = [c for c in candidates if str(c.get("id", "")).startswith(("sv", "swsh"))]
+        if modern_hits:
+            chosen = modern_hits[-1]
+
+    img_base = str(chosen.get("image") or "").rstrip("/")
+    img_path = out_dir / f"pkmn_{slug}.webp"
+    resp = requests.get(f"{img_base}/high.webp", headers=HEADERS, timeout=20)
+    if resp.status_code != 200:
+        img_path = out_dir / f"pkmn_{slug}.png"
+        resp = requests.get(f"{img_base}/high.png", headers=HEADERS, timeout=20)
+    if resp.status_code != 200:
+        return None
+    img_path.write_bytes(resp.content)
+
+    set_name = hint_set or "Pokémon TCG"
+    rarity = "RARE HOLO"
+    usd = 0.0
+    year = ""
+    try:
+        det = requests.get(f"https://api.tcgdex.net/v2/en/cards/{chosen.get('id')}", headers=HEADERS, timeout=10)
+        if det.status_code == 200:
+            djs = det.json()
+            set_name = str((djs.get("set") or {}).get("name") or set_name)
+            rarity = str(djs.get("rarity") or rarity).upper()
+            pricing = (djs.get("pricing") or {}).get("tcgplayer") or {}
+            for tier in ("1st-edition-holofoil", "holofoil", "unlimited-holofoil", "normal"):
+                val = (pricing.get(tier) or {}).get("marketPrice")
+                if val and float(val) > 0:
+                    usd = round(float(val), 2)
+                    break
+    except Exception:
+        pass
+
+    return {
+        "query": card_name,
+        "name": str(chosen.get("name") or card_name),
+        "game": "pokemon",
+        "setName": set_name,
+        "year": year,
+        "rarity": rarity,
+        "priceUsd": usd,
+        "imagePath": str(img_path),
+    }
 
 
 def fetch_magic_booster_pack(
