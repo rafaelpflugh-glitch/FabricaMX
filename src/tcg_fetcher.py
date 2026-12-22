@@ -153,17 +153,36 @@ def _fetch_single_pokemon_card(
     if not candidates:
         return None
 
-    # Prioriza versões clássicas (base1) se mencionado "base" ou "1999", senão cartas de sets modernos de alto valor
+    # Prioriza SEMPRE a edição exata citada (`base1` = Base Set original 1999, nunca `base4`/Base Set 2 salvo se pedido!)
     hint_low = f"{card_name} {hint_set}".lower()
     chosen = candidates[0]
-    if any(k in hint_low for k in ("base", "1999", "shadowless", "1st")):
-        base_hits = [c for c in candidates if str(c.get("id", "")).startswith("base")]
-        if base_hits:
-            chosen = base_hits[0]
+    if "base set 2" in hint_low or "base4" in hint_low:
+        b2 = [c for c in candidates if str(c.get("id", "")).startswith("base4")]
+        if b2:
+            chosen = b2[0]
+    elif any(k in hint_low for k in ("base", "1999", "1st", "shadowless", "original")):
+        b1 = [c for c in candidates if str(c.get("id", "")).startswith("base1-")]
+        if b1:
+            chosen = b1[0]
+        else:
+            non_b2 = [
+                c
+                for c in candidates
+                if str(c.get("id", "")).startswith(("base", "neo", "gym")) and not str(c.get("id", "")).startswith("base4-")
+            ]
+            if non_b2:
+                chosen = non_b2[0]
+    elif "promo" in hint_low or "illustrator" in hint_low:
+        pr = [c for c in candidates if "p-" in str(c.get("id", "")).lower() or "promo" in str(c.get("id", "")).lower()]
+        if pr:
+            chosen = pr[0]
     else:
-        # Prefere sets recentes populares (sv / swsh) que têm arte ultra nítida em alta resolução
+        # Evita base4 (Base Set 2) como padrão; prefere base1 para clássicos ou sets modernos sv/swsh HD
         modern_hits = [c for c in candidates if str(c.get("id", "")).startswith(("sv", "swsh"))]
-        if modern_hits:
+        b1 = [c for c in candidates if str(c.get("id", "")).startswith("base1-")]
+        if b1 and query_core.lower() in ("charizard", "blastoise", "venusaur", "pikachu", "mewtwo"):
+            chosen = b1[0]
+        elif modern_hits:
             chosen = modern_hits[-1]
 
     img_base = str(chosen.get("image") or "").rstrip("/")

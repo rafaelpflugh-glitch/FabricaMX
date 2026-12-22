@@ -29,6 +29,7 @@ from src.voice_studio import (
     generate_doc_sfx_pack,
     generate_doc_suspense_bed,
     synthesize_beat_synced_audio,
+    synthesize_pro_voice,
 )
 
 PROJECTS_ROOT = BASE_DIR / "projects"
@@ -61,7 +62,14 @@ def _parse_json_strict(raw: str) -> dict[str, Any]:
     s, e = cleaned.find("{"), cleaned.rfind("}")
     if s == -1 or e == -1:
         raise RuntimeError(f"Resposta da IA não contém JSON válido: {cleaned[:240]}")
-    return json.loads(cleaned[s : e + 1])
+    snippet = cleaned[s : e + 1]
+    try:
+        return json.loads(snippet)
+    except json.JSONDecodeError:
+        # Remove vírgulas sobrando antes de } ou ] e caracteres de controle inválidos
+        fixed = re.sub(r",\s*([}\]])", r"\1", snippet)
+        fixed = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", fixed)
+        return json.loads(fixed)
 
 
 def list_projects() -> list[Path]:
@@ -171,12 +179,13 @@ TOPIC: "{topic}"
 
 STRICT REQUIREMENTS:
 1. `hook_veo_prompts`: EXACTLY 3 cinematic 8-second prompts in English tailored for Google Flow / Veo 3 (16:9 widescreen, moody documentary lighting, photorealistic macro shots of cards/vaults/auction halls, slow camera push-in, NO readable text inside the video, NO watermarks).
-2. `cards_to_fetch`: 3 to 6 REAL, famous, exact card names mentioned in the script (so TCGdex / Scryfall can download real official HD art!). Examples: "Charizard", "Pikachu", "Umbreon VMAX", "Black Lotus", "The One Ring", "Mox Sapphire".
-3. Every `price_chart` scene MUST include `chart_title` and `chart_points` with 5 to 6 chronological points: `[{{"label": "1999", "value": 150}}, ...]`.
-4. Every `card_showcase` scene MUST specify `card_name` matching one item in `cards_to_fetch`, plus `price_badge` (e.g. `"$420,000"`).
-5. `youtube_metadata`:
+2. `cards_to_fetch`: 4 to 6 DISTINCT, REAL, famous card names mentioned in the story (so TCGdex / Scryfall can download unique HD art for every scene without repeating the same card!). Always specify exact edition in `hint_set` (e.g. "Base Set 1999" for 1999 Base Set 1st Edition — NEVER Base Set 2 unless explicitly about Base Set 2). Examples: "Charizard", "Blastoise", "Venusaur", "Pikachu", "Mewtwo", "Black Lotus", "The One Ring", "Mox Sapphire".
+3. NEVER repeat the exact same `card_name` across multiple scenes — assign a different relevant card from `cards_to_fetch` to each scene that displays a card, and alternate editorial layouts (`timeline_event`, `headline_quote`, `price_chart`, `veo_clip`).
+4. Every `price_chart` scene MUST include `chart_title` and `chart_points` with 5 chronological points: `[{{"label": "2016", "value": 15000}}, ...]`. MATH RULE: If the narration mentions a percentage gain or drop, it MUST be mathematically IDENTICAL to `round(((last_value - first_value) / first_value) * 100)` of your `chart_points`!
+5. Every `card_showcase` scene MUST specify `card_name` matching one item in `cards_to_fetch`, plus `price_badge` (e.g. `"$420,000"`).
+6. `youtube_metadata`:
    - `titles`: EXACTLY 3 high-CTR documentary titles in English;
-   - `description`: SEO-optimized EN-US description with chapter timestamps placeholder and a clean affiliate links block (`[AFFILIATE_EBAY_LINK]`, `[AFFILIATE_TCGPLAYER_LINK]`, `[AFFILIATE_CARD_SLEEVES_LINK]`);
+   - `description`: SEO-optimized EN-US description (do NOT invent fake 00:10 chapter timestamps — we auto-inject exact real `CHAPTERS:` from `timeline.json`!) with a clean affiliate links block (`[AFFILIATE_EBAY_LINK]`, `[AFFILIATE_TCGPLAYER_LINK]`, `[AFFILIATE_CARD_SLEEVES_LINK]`);
    - `tags`: 10 high-RPM English YouTube tags;
    - `thumbnail_prompt`: 1 clean, ultra-high-CTR YouTube thumbnail prompt (max 3 visual elements, dramatic lighting, no clutter).
 
@@ -228,15 +237,25 @@ Respond ONLY with valid JSON matching this exact schema:
   }}
 }}"""
 
-    raw = generate_text_llm(
-        prompt=prompt,
-        config=cfg,
-        expect_json=True,
-        temperature=0.68,
-        max_tokens=8192,
-        timeout=95,
-    )
-    script_data = _parse_json_strict(raw)
+    script_data: dict[str, Any] | None = None
+    last_json_err: Exception | None = None
+    for attempt in range(2):
+        raw = generate_text_llm(
+            prompt=prompt,
+            config=cfg,
+            expect_json=True,
+            temperature=0.62 if attempt == 0 else 0.35,
+            max_tokens=8192,
+            timeout=95,
+        )
+        try:
+            script_data = _parse_json_strict(raw)
+            break
+        except Exception as exc:
+            last_json_err = exc
+            _log(log_cb, f"[Passo 1] Aviso: JSON malformado na tentativa {attempt + 1} ({exc}); tentando novamente...")
+    if script_data is None:
+        raise RuntimeError(f"Falha ao interpretar JSON do roteiro após 2 tentativas: {last_json_err}")
 
     # Normalização defensiva para garantir estrutura impecável
     prompts_veo = [str(p).strip() for p in (script_data.get("hook_veo_prompts") or []) if str(p).strip()]
@@ -299,10 +318,44 @@ Respond ONLY with valid JSON matching this exact schema:
     return project_dir, script_data
 
 
-def _save_youtube_metadata_txt(project_dir: Path, script_data: dict[str, Any]) -> Path:
+def _fmt_mmss(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def _build_chapters_block(timeline: dict[str, Any] | None) -> str:
+    """Calcula timestamps REAIS (`00:00`, `00:11`, ...) diretamente de `timeline.json`."""
+    if not timeline:
+        return "00:00 Introduction (execute o Passo 3 para gerar os timestamps exatos!)"
+    scenes = timeline.get("scenes") or []
+    lines: list[str] = []
+    seen_labels: set[str] = set()
+    for idx, sc in enumerate(scenes):
+        start_s = 0.0 if idx == 0 else float(sc.get("startSec") or 0.0)
+        raw_lbl = str(sc.get("chapter") or sc.get("headline") or f"Part {idx + 1}").strip()
+        # Limpa prefixo repetitivo "CHAPTER 01 • " deixando título limpo de capítulo do YouTube
+        clean_lbl = re.sub(r"^CHAPTER\s*\d+\s*[•:\-]\s*", "", raw_lbl, flags=re.IGNORECASE).strip()
+        clean_lbl = clean_lbl.title() if clean_lbl.isupper() else clean_lbl
+        if not clean_lbl:
+            clean_lbl = f"Scene {idx + 1}"
+        if clean_lbl.lower() in seen_labels:
+            continue
+        seen_labels.add(clean_lbl.lower())
+        lines.append(f"{_fmt_mmss(start_s)} {clean_lbl}")
+    return "\n".join(lines) if lines else "00:00 Introduction"
+
+
+def _save_youtube_metadata_txt(
+    project_dir: Path,
+    script_data: dict[str, Any],
+    timeline: dict[str, Any] | None = None,
+) -> Path:
     ym = script_data.get("youtube_metadata") or {}
     titles = ym.get("titles") or [script_data.get("title") or "TCG Documentary"]
     desc = str(ym.get("description") or "").strip()
+    # Remove eventuais timestamps fictícios gerados pela IA na descrição para evitar duplicidade
+    desc = re.sub(r"(?im)^(?:chapters?:?\s*\n)?(?:\d{1,2}:\d{2}\s+.*\n?)+", "", desc).strip()
+    chapters_block = _build_chapters_block(timeline)
     tags = ", ".join(str(t) for t in (ym.get("tags") or []))
     thumb = str(ym.get("thumbnail_prompt") or "").strip()
     veos = script_data.get("hook_veo_prompts") or []
@@ -316,8 +369,11 @@ def _save_youtube_metadata_txt(project_dir: Path, script_data: dict[str, Any]) -
         "",
         "=== 3 GOOGLE FLOW / VEO 3 HOOK PROMPTS (8s EACH) ===",
         *[f"[hook_{i+1}.mp4]\n{p}\n" for i, p in enumerate(veos)],
-        "=== YOUTUBE DESCRIPTION (EN-US + AFFILIATE READY) ===",
+        "=== YOUTUBE DESCRIPTION (EN-US + REAL TIMESTAMPS + AFFILIATES) ===",
         desc,
+        "",
+        "CHAPTERS:",
+        chapters_block,
         "",
         "=== TAGS ===",
         tags,
@@ -468,11 +524,13 @@ def step3_generate_narration(
     (audio_dir / "timeline.json").write_text(
         json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    # Atualiza youtube_metadata.txt com os timestamps REAIS de CHAPTERS calculados do timeline.json!
+    _save_youtube_metadata_txt(project_dir, script_data, timeline=timeline)
     if progress_cb:
         progress_cb(1.0, f"Timeline sincronizada pronta ({timeline['totalDurationSec']:.1f}s)!")
     _log(
         log_cb,
-        f"[Passo 3] Concluído! `timeline.json` salvo com {len(timeline_scenes)} cenas sincronizadas ({timeline['totalDurationSec']:.1f}s).",
+        f"[Passo 3] Concluído! `timeline.json` e timestamps reais de `CHAPTERS:` salvos ({timeline['totalDurationSec']:.1f}s).",
     )
     return timeline
 
@@ -566,7 +624,14 @@ def _run_remotion_render(
     return output_mp4
 
 
-def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: float | None = None) -> dict[str, Any]:
+def _build_staged_doc_props(
+    project_dir: Path,
+    job_id: str,
+    max_duration_sec: float | None = None,
+    override_narration_path: Path | None = None,
+    closing_cta_start_sec: float | None = None,
+    closing_cta_text: str = "",
+) -> dict[str, Any]:
     timeline = json.loads((project_dir / "audio" / "timeline.json").read_text(encoding="utf-8"))
     manifest_p = project_dir / "cards" / "cards_manifest.json"
     cards_manifest: dict[str, dict[str, Any]] = (
@@ -578,7 +643,7 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
     job_public.mkdir(parents=True, exist_ok=True)
 
     # Stage áudio principal, trilha de suspense e SFX
-    narr_path = Path(timeline["narrationPath"])
+    narr_path = override_narration_path if override_narration_path else Path(timeline["narrationPath"])
     rel_narr = _stage_file(narr_path, job_public, f"narration{narr_path.suffix}")
     bed_path = generate_doc_suspense_bed(BASE_DIR / "assets" / "sfx" / "doc_suspense_bed.wav")
     rel_music = _stage_file(bed_path, job_public, "doc_music.wav")
@@ -587,6 +652,7 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
 
     # Stage cartas HD
     staged_cards: dict[str, dict[str, Any]] = {}
+    ordered_card_keys: list[str] = []
     fallback_card_rel = ""
     fallback_card_meta: dict[str, Any] = {}
     for idx, (k, info) in enumerate(cards_manifest.items()):
@@ -596,6 +662,7 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
             staged = dict(info)
             staged["relSrc"] = rel
             staged_cards[k] = staged
+            ordered_card_keys.append(k)
             if not fallback_card_rel:
                 fallback_card_rel = rel
                 fallback_card_meta = staged
@@ -607,30 +674,52 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
         if fp and fp.exists():
             staged_flow[slot] = _stage_file(fp, job_public, f"hook_{slot}{fp.suffix}")
 
-    def _lookup_card(name: str) -> dict[str, Any]:
+    used_card_keys: set[str] = set()
+
+    def _lookup_distinct_card(name: str, prefer_unused: bool = True) -> dict[str, Any]:
         low = (name or "").strip().lower()
+        matched_key = ""
         if low in staged_cards:
-            return staged_cards[low]
-        for k, v in staged_cards.items():
-            if low and (low in k or k in low):
-                return v
+            matched_key = low
+        else:
+            for k in ordered_card_keys:
+                if low and (low in k or k in low):
+                    matched_key = k
+                    break
+
+        # Evita repetir a mesma imagem de carta em múltiplas cenas se houver outras cartas distintas baixadas!
+        if prefer_unused and matched_key and matched_key in used_card_keys:
+            unused = [k for k in ordered_card_keys if k not in used_card_keys]
+            if unused:
+                matched_key = unused[0]
+        elif not matched_key:
+            unused = [k for k in ordered_card_keys if k not in used_card_keys]
+            matched_key = unused[0] if unused else (ordered_card_keys[0] if ordered_card_keys else "")
+
+        if matched_key:
+            used_card_keys.add(matched_key)
+            return staged_cards[matched_key]
         return fallback_card_meta
 
     total_dur = float(timeline["totalDurationSec"])
     if max_duration_sec is not None:
-        total_dur = min(total_dur, float(max_duration_sec))
+        total_dur = float(max_duration_sec)
 
     rem_scenes: list[dict[str, Any]] = []
+    scene_cutoff = closing_cta_start_sec if closing_cta_start_sec is not None else max_duration_sec
     for sc in timeline.get("scenes") or []:
         s_t = float(sc["startSec"])
         e_t = float(sc["endSec"])
-        if max_duration_sec is not None and s_t >= max_duration_sec:
+        if scene_cutoff is not None and s_t >= scene_cutoff - 0.05:
             break
-        if max_duration_sec is not None:
-            e_t = min(e_t, max_duration_sec)
-        card_meta = _lookup_card(str(sc.get("card_name") or ""))
+        if scene_cutoff is not None:
+            e_t = min(e_t, scene_cutoff)
+
+        vtype = str(sc.get("visual_type") or "headline_quote")
         slot = int(sc.get("veo_slot") or 1)
-        veo_rel = staged_flow.get(slot, "") if sc.get("visual_type") == "veo_clip" else ""
+        veo_rel = staged_flow.get(slot, "") if vtype == "veo_clip" else ""
+        needs_card = vtype == "card_showcase" or (vtype == "veo_clip" and not veo_rel)
+        card_meta = _lookup_distinct_card(str(sc.get("card_name") or ""), prefer_unused=True) if needs_card else {}
 
         price_badge = str(sc.get("price_badge") or "").strip()
         if not price_badge and card_meta.get("priceUsd"):
@@ -640,7 +729,7 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
             {
                 "id": int(sc.get("id") or len(rem_scenes) + 1),
                 "chapter": str(sc.get("chapter") or ""),
-                "visualType": str(sc.get("visual_type") or "headline_quote"),
+                "visualType": vtype,
                 "startSec": round(s_t, 3),
                 "endSec": round(e_t, 3),
                 "headline": str(sc.get("headline") or ""),
@@ -649,7 +738,7 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
                 "highlightPhrase": str(sc.get("highlight_phrase") or ""),
                 "quoteSource": str(sc.get("quote_source") or ""),
                 "veoSrc": veo_rel,
-                "cardSrc": str(card_meta.get("relSrc") or fallback_card_rel),
+                "cardSrc": str(card_meta.get("relSrc") or fallback_card_rel) if needs_card else "",
                 "cardName": str(card_meta.get("name") or sc.get("card_name") or ""),
                 "cardSet": str(card_meta.get("setName") or ""),
                 "cardRarity": str(card_meta.get("rarity") or ""),
@@ -660,8 +749,8 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
             }
         )
 
-    words = [w for w in (timeline.get("words") or []) if max_duration_sec is None or float(w["start"]) < max_duration_sec]
-    return {
+    words = [w for w in (timeline.get("words") or []) if scene_cutoff is None or float(w["start"]) < scene_cutoff]
+    out_props: dict[str, Any] = {
         "title": str(timeline.get("title") or "TCG Market Documentary"),
         "channelName": str(timeline.get("channelName") or "Vault Ledger"),
         "channelHandle": str(timeline.get("channelHandle") or "@vaultledger"),
@@ -676,6 +765,10 @@ def _build_staged_doc_props(project_dir: Path, job_id: str, max_duration_sec: fl
         "sfxPopSrc": rel_sfx["pop"],
         "sfxCashSrc": rel_sfx["cash"],
     }
+    if closing_cta_start_sec is not None:
+        out_props["closingCtaStartSec"] = round(closing_cta_start_sec, 3)
+        out_props["closingCtaText"] = closing_cta_text or "WATCH THE FULL INVESTIGATION ON OUR CHANNEL"
+    return out_props
 
 
 def step4_render_documentary_16x9(
@@ -704,11 +797,110 @@ def step4_export_short_9x16(
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
 ) -> Path:
-    """Exporta 1 Short de chamada 9:16 (45s) derivado dos primeiros 45s do gancho + legendas cinéticas."""
+    """
+    Exporta 1 Short de chamada 9:16 encerrando SEMPRE no fim da última cena completa entre 35s e 55s
+    (NUNCA corta no meio de uma frase!) + fechamento falado e visual de 2.4s chamando pro vídeo completo.
+    """
+    timeline = json.loads((project_dir / "audio" / "timeline.json").read_text(encoding="utf-8"))
+    scenes = timeline.get("scenes") or []
+
+    # Escolhe a fronteira exata da última cena completa que cabe em [35s, 55s] (mais próxima de `duration_sec`)
+    candidates = [float(sc["endSec"]) for sc in scenes if 32.0 <= float(sc["endSec"]) <= 54.0]
+    if candidates:
+        cut_sec = min(candidates, key=lambda x: abs(x - duration_sec))
+    else:
+        under_55 = [float(sc["endSec"]) for sc in scenes if float(sc["endSec"]) <= 55.0]
+        cut_sec = under_55[-1] if under_55 else min(float(timeline.get("totalDurationSec") or 45.0), 50.0)
+
+    # Recorta o áudio principal exatamente no fim da última cena completa + cola CTA falado de ~2.4s!
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    audio_dir = project_dir / "audio"
+    orig_narr = Path(timeline["narrationPath"])
+    trimmed_main = audio_dir / "_short_main_trim.wav"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(orig_narr),
+            "-t",
+            f"{cut_sec:.3f}",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_s16le",
+            str(trimmed_main),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+    cta_text = "Watch the full investigation on our channel."
+    cta_dur = 2.4
+    short_narr_wav = trimmed_main
+    try:
+        voice_choice = str(timeline.get("voice") or "doc_charon")
+        cta_cfg = {
+            "idioma": "en-US",
+            "provedor_voz": "auto",
+            "tts_voz": "en-US-ChristopherNeural" if "charon" in voice_choice.lower() else "en-US-AndrewNeural",
+            "gemini_api_key": load_gemini_api_key(),
+        }
+        cta_raw, cta_d, _ = synthesize_pro_voice(
+            text=cta_text,
+            work_dir=audio_dir / "_short_cta",
+            config=cta_cfg,
+            provider="auto",
+            voice_style=voice_choice,
+            log_cb=log_cb,
+        )
+        cta_norm = audio_dir / "_short_cta_norm.wav"
+        subprocess.run(
+            [ffmpeg, "-y", "-i", str(cta_raw), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(cta_norm)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        concat_f = audio_dir / "_short_concat.txt"
+        concat_f.write_text(
+            f"file '{trimmed_main.resolve().as_posix()}'\nfile '{cta_norm.resolve().as_posix()}'\n",
+            encoding="utf-8",
+        )
+        merged_short = audio_dir / "narration_short.wav"
+        subprocess.run(
+            [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_f), "-c:a", "pcm_s16le", str(merged_short)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        short_narr_wav = merged_short
+        cta_dur = max(2.2, cta_d + 0.35)
+    except Exception as exc:
+        _log(log_cb, f"[Short9x16] Aviso ao gerar voz do CTA final ({exc}); mantendo card visual de 2.4s.")
+
+    total_short_sec = round(cut_sec + cta_dur, 2)
+    _log(log_cb, f"[Short9x16] Corte limpo no fim de cena completa em {cut_sec:.1f}s + CTA final ({total_short_sec:.1f}s total)!")
+
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     job_id = f"docshort_{stamp}"
-    props = _build_staged_doc_props(project_dir, job_id=job_id, max_duration_sec=duration_sec)
-    out_mp4 = project_dir / "output" / f"short_9x16_{int(duration_sec)}s_{stamp}.mp4"
+    props = _build_staged_doc_props(
+        project_dir,
+        job_id=job_id,
+        max_duration_sec=total_short_sec,
+        override_narration_path=short_narr_wav,
+        closing_cta_start_sec=cut_sec,
+        closing_cta_text="WATCH THE FULL INVESTIGATION ON OUR CHANNEL",
+    )
+    out_mp4 = project_dir / "output" / f"short_9x16_{int(round(total_short_sec))}s_{stamp}.mp4"
     return _run_remotion_render(
         composition_id="TcgDocShort9x16",
         props=props,

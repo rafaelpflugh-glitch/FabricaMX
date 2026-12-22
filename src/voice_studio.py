@@ -171,18 +171,23 @@ def _estimate_word_timings(text: str, duration: float) -> list[WordTiming]:
 def synthesize_gemini_tts(
     text: str,
     out_wav: Path,
-    voice_name: str = "Puck",
-    style_hint: str = "Fale em português do Brasil com energia natural, dicção perfeita e ritmo envolvente de criador de conteúdo viral:",
+    voice_name: str = "Charon",
+    style_hint: str = "",
     api_key: str = "",
     log_cb: LogCallback | None = None,
 ) -> tuple[Path, float]:
-    """Sintetiza narração expressiva usando a Gemini Flash TTS API (grátis na chave AI Studio, zero GPU!)."""
+    """Sintetiza narração expressiva usando a Gemini Flash TTS API enviando APENAS o texto puro falado (sem prompt vazando no áudio!)."""
     key = (api_key or "").strip() or load_gemini_api_key()
     if not key:
         raise RuntimeError("Chave Gemini API não configurada para Gemini TTS.")
 
+    clean_spoken = re.sub(r"\s+", " ", (text or "").strip())
+    if not clean_spoken:
+        raise RuntimeError("Texto vazio enviado para Gemini TTS.")
+
+    # IMPORTANTE: Envia SOMENTE o texto limpo da narração em `contents` para o modelo NUNCA ler instruções de direção em voz alta!
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": f"{style_hint}\n\n{text}"}]}],
+        "contents": [{"role": "user", "parts": [{"text": clean_spoken}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {
@@ -239,7 +244,12 @@ def synthesize_gemini_tts(
                 wf.writeframes(raw_bytes)
 
         dur = probe_audio_duration(out_wav)
-        _log(log_cb, f"[VoiceStudio] Gemini TTS ({model} / voz {voice_name}) gerado com sucesso ({dur:.1f}s)!")
+        wc = len(clean_spoken.split())
+        wpm = int(round((wc / max(0.5, dur)) * 60))
+        _log(
+            log_cb,
+            f"[VoiceStudio] Gemini TTS ({model} / {voice_name}) OK: {wc} palavras em {dur:.1f}s ({wpm} WPM — áudio 100% limpo).",
+        )
         return out_wav, dur
 
     raise RuntimeError(f"Gemini TTS indisponível: {last_err}")
@@ -543,7 +553,12 @@ def synthesize_beat_synced_audio(
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     total_dur = probe_audio_duration(final_wav)
-    _log(log_cb, f"[VoiceStudio] Áudio sincronizado em {len(beats)} blocos exatos ({total_dur:.1f}s — zero drift)!")
+    total_words = sum(len((b or "").split()) for b in beats)
+    avg_wpm = int(round((total_words / max(0.5, total_dur)) * 60))
+    _log(
+        log_cb,
+        f"[VoiceStudio] Áudio sincronizado em {len(beats)} blocos exatos ({total_words} palavras em {total_dur:.1f}s • {avg_wpm} WPM — zero drift)!",
+    )
     return final_wav, total_dur, beat_spans, all_words
 
 

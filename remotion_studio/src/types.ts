@@ -52,4 +52,6 @@ export type TcgDocProps = {
   sfxWhooshSrc?: string;
   sfxPopSrc?: string;
   sfxCashSrc?: string;
+  closingCtaStartSec?: number;
+  closingCtaText?: string;
 };

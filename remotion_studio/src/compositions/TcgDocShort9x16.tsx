@@ -110,9 +110,11 @@ const ShortSceneBody: React.FC<{ scene: DocSceneItem; durationFrames: number }> 
 
 export const TcgDocShort9x16: React.FC<TcgDocProps> = (props) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, durationInFrames } = useVideoConfig();
   const scenes = props.scenes || [];
   const timeSec = frame / fps;
+  const ctaStartSec = props.closingCtaStartSec;
+  const inClosingCta = ctaStartSec !== undefined && timeSec >= ctaStartSec;
 
   let activeScene = scenes[0];
   for (const sc of scenes) {
@@ -137,58 +139,121 @@ export const TcgDocShort9x16: React.FC<TcgDocProps> = (props) => {
         );
       })}
 
-      {/* Top Bold Documentary Hook Banner */}
-      <div
-        style={{
-          position: "absolute",
-          top: 90,
-          left: 52,
-          right: 52,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 14,
-          pointerEvents: "none",
-        }}
-      >
-        <div
-          style={{
-            padding: "8px 22px",
-            borderRadius: 999,
-            background: "rgba(6,8,14,0.82)",
-            border: `1.5px solid ${GOLD}88`,
-            fontFamily: "'Consolas', monospace",
-            fontSize: 22,
-            fontWeight: 700,
-            color: GOLD,
-            letterSpacing: 2,
-          }}
+      {/* Closing 2s Editorial CTA Card (never cuts abruptly mid-sentence!) */}
+      {ctaStartSec !== undefined && (
+        <Sequence
+          from={Math.round(ctaStartSec * fps)}
+          durationInFrames={Math.max(15, durationInFrames - Math.round(ctaStartSec * fps))}
         >
-          {props.channelName.toUpperCase()} • FULL DOC ON CHANNEL
-        </div>
-
-        {activeScene?.headline && (
-          <div
+          <AbsoluteFill
             style={{
-              padding: "12px 26px",
-              borderRadius: 14,
-              background: "rgba(9,13,22,0.86)",
-              border: `2px solid ${GOLD}`,
-              fontFamily: "Impact, 'Arial Black', sans-serif",
-              fontSize: 46,
-              color: "#FFFFFF",
-              textAlign: "center",
-              textTransform: "uppercase",
-              letterSpacing: 1,
+              background: "radial-gradient(circle at 50% 44%, rgba(245,196,81,0.22) 0%, #090D18 65%, #05070C 100%)",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "0 76px",
+              gap: 28,
             }}
           >
-            {activeScene.headline}
+            <div
+              style={{
+                padding: "10px 26px",
+                borderRadius: 999,
+                border: `2px solid ${GOLD}`,
+                background: "rgba(245,196,81,0.14)",
+                fontFamily: "'Consolas', monospace",
+                fontSize: 24,
+                fontWeight: 700,
+                color: GOLD,
+                letterSpacing: 2.2,
+              }}
+            >
+              {props.channelName.toUpperCase()}
+            </div>
+            <div
+              style={{
+                fontFamily: "Impact, 'Arial Black', sans-serif",
+                fontSize: 74,
+                color: "#FFFFFF",
+                textAlign: "center",
+                lineHeight: 1.12,
+                textTransform: "uppercase",
+                textShadow: "0 10px 30px rgba(0,0,0,0.9)",
+              }}
+            >
+              {props.closingCtaText || "WATCH THE FULL INVESTIGATION ON OUR CHANNEL"}
+            </div>
+            <div
+              style={{
+                padding: "14px 36px",
+                borderRadius: 14,
+                background: GOLD,
+                color: "#07090F",
+                fontFamily: "'Segoe UI', sans-serif",
+                fontSize: 30,
+                fontWeight: 900,
+                letterSpacing: 1,
+              }}
+            >
+              FULL 16:9 DOC AVAILABLE NOW ↗
+            </div>
+          </AbsoluteFill>
+        </Sequence>
+      )}
+
+      {/* Top Bold Documentary Hook Banner */}
+      {!inClosingCta && (
+        <div
+          style={{
+            position: "absolute",
+            top: 90,
+            left: 52,
+            right: 52,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 14,
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            style={{
+              padding: "8px 22px",
+              borderRadius: 999,
+              background: "rgba(6,8,14,0.82)",
+              border: `1.5px solid ${GOLD}88`,
+              fontFamily: "'Consolas', monospace",
+              fontSize: 22,
+              fontWeight: 700,
+              color: GOLD,
+              letterSpacing: 2,
+            }}
+          >
+            {props.channelName.toUpperCase()} • FULL DOC ON CHANNEL
           </div>
-        )}
-      </div>
+
+          {activeScene?.headline && (
+            <div
+              style={{
+                padding: "12px 26px",
+                borderRadius: 14,
+                background: "rgba(9,13,22,0.86)",
+                border: `2px solid ${GOLD}`,
+                fontFamily: "Impact, 'Arial Black', sans-serif",
+                fontSize: 46,
+                color: "#FFFFFF",
+                textAlign: "center",
+                textTransform: "uppercase",
+                letterSpacing: 1,
+              }}
+            >
+              {activeScene.headline}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Kinetic Word-by-Word Captions */}
-      <KineticCaptions words={props.words || []} accentColor={GOLD} yPercent={77} />
+      {!inClosingCta && <KineticCaptions words={props.words || []} accentColor={GOLD} yPercent={77} />}
 
       {/* Audio */}
       {props.narrationAudioSrc && <Audio src={resolveSrc(props.narrationAudioSrc)} volume={1.0} />}

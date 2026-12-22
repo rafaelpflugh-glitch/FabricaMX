@@ -71,15 +71,16 @@ export const KineticCaptions: React.FC<Props> = ({
     <div
       style={{
         position: "absolute",
-        left: 44,
-        right: 110,
+        left: 56,
+        right: 56,
         top: `${yPercent}%`,
-        transform: `translateY(-50%) scale(${0.92 + 0.08 * pop})`,
+        transform: `translateY(-50%) scale(${0.94 + 0.06 * pop})`,
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
         flexWrap: "wrap",
-        gap: 22,
+        columnGap: 28,
+        rowGap: 14,
         pointerEvents: "none",
       }}
     >
@@ -90,7 +91,7 @@ export const KineticCaptions: React.FC<Props> = ({
           ? spring({
               frame: frame - wFrame,
               fps,
-              config: { damping: 12, stiffness: 320, mass: 0.5 },
+              config: { damping: 14, stiffness: 300, mass: 0.5 },
             })
           : 0;
 
@@ -99,19 +100,20 @@ export const KineticCaptions: React.FC<Props> = ({
             key={`${w.start}-${idx}`}
             style={{
               fontFamily: "Impact, 'Arial Black', 'Segoe UI', sans-serif",
-              fontSize: 74,
+              fontSize: 68,
               fontWeight: 900,
-              letterSpacing: 1,
+              letterSpacing: 1.5,
+              padding: "0 8px",
               textTransform: "uppercase",
               color: isCurrent ? accentColor : "#FFFFFF",
-              transform: `scale(${1 + 0.14 * wPop})`,
+              transform: `scale(${1 + 0.08 * wPop})`,
               display: "inline-block",
               WebkitTextStroke: "4px #000000",
               paintOrder: "stroke fill",
               textShadow: isCurrent
                 ? `0 6px 24px ${accentColor}99, 0 6px 0 #000000`
                 : "0 6px 14px rgba(0,0,0,0.92), 0 4px 0 #000000",
-              lineHeight: 1.05,
+              lineHeight: 1.08,
             }}
           >
             {w.text}

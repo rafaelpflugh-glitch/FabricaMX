@@ -451,11 +451,11 @@ const PriceChartScene: React.FC<{ scene: DocSceneItem; durationFrames: number }>
   const maxV = Math.max(...values) * 1.12 || 100;
 
   const svgW = 1480;
-  const svgH = 520;
-  const padL = 120;
-  const padR = 70;
-  const padT = 48;
-  const padB = 72;
+  const svgH = 540;
+  const padL = 135;
+  const padR = 145;
+  const padT = 66;
+  const padB = 74;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
 
@@ -569,7 +569,7 @@ const PriceChartScene: React.FC<{ scene: DocSceneItem; durationFrames: number }>
                 <stop offset="100%" stopColor={lineCol} stopOpacity="0.0" />
               </linearGradient>
               <clipPath id="docRevealClip">
-                <rect x={0} y={0} width={padL + plotW * drawProg + 14} height={svgH} />
+                <rect x={0} y={0} width={padL + plotW * drawProg + 4} height={svgH} />
               </clipPath>
             </defs>
 
@@ -613,8 +613,19 @@ const PriceChartScene: React.FC<{ scene: DocSceneItem; durationFrames: number }>
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-              {coords.map((c, idx) => (
-                <g key={idx}>
+            </g>
+
+            {/* Point Markers + USD Labels OUTSIDE clipPath so rightmost label NEVER clips */}
+            {coords.map((c, idx) => {
+              const threshold = idx / Math.max(1, coords.length - 1);
+              const startAt = Math.max(0, threshold - 0.06);
+              const endAt = Math.min(1, Math.max(startAt + 0.04, threshold));
+              const ptAlpha = interpolate(drawProg, [startAt, endAt], [0, 1], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+              return (
+                <g key={idx} opacity={ptAlpha}>
                   <circle cx={c.x} cy={c.y} r="10" fill="#0B1120" stroke={lineCol} strokeWidth="5" />
                   <text
                     x={c.x}
@@ -628,8 +639,8 @@ const PriceChartScene: React.FC<{ scene: DocSceneItem; durationFrames: number }>
                     {formatUsd(c.value)}
                   </text>
                 </g>
-              ))}
-            </g>
+              );
+            })}
 
             {/* X-Axis Year Labels */}
             {coords.map((c, idx) => (
