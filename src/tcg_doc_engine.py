@@ -24,6 +24,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src import BASE_DIR, slugify
+from src.cancel_control import (
+    CancellationToken,
+    JobCancelledError,
+    check_cancelled,
+    kill_process_tree,
+    run_cancellable_subprocess,
+)
 from src.llm_client import generate_text_llm, load_gemini_api_key
 from src.tcg_fetcher import fetch_card_by_name
 from src.voice_studio import (
@@ -178,12 +185,14 @@ def step1_generate_script(
     config: dict[str, Any] | None = None,
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """
     Gera o roteiro investigativo completo em EN-US + 3 prompts Veo 3 + cartas HD + metadados YouTube.
     - `pilot_60s=True` : ~60s (155–175 palavras, 6 cenas cobrindo TODOS os 5 tipos visuais para validação rápida!)
     - `pilot_60s=False`: 8–11 min (1.300–1.600 palavras, 20–24 cenas em capítulos estilo mini-documentário!)
     """
+    check_cancelled(cancel_token)
     cfg = dict(config or {})
     cfg["provedor_ia"] = "gemini"
     cfg["gemini_api_key"] = str(cfg.get("gemini_api_key") or "").strip() or load_gemini_api_key()
@@ -451,8 +460,10 @@ def step2_fetch_assets(
     project_dir: Path,
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> dict[str, Any]:
     """Baixa todas as cartas oficiais em HD mencionadas em `script.json` e verifica os clipes Flow."""
+    check_cancelled(cancel_token)
     script_data = json.loads((project_dir / "script.json").read_text(encoding="utf-8"))
     cards_dir = project_dir / "cards"
     cards_dir.mkdir(parents=True, exist_ok=True)
@@ -527,8 +538,10 @@ def step3_generate_narration(
     config: dict[str, Any] | None = None,
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> dict[str, Any]:
     """Gera áudio em blocos por cena (`Charon` ou `Puck`), mede durações reais e grava `timeline.json`."""
+    check_cancelled(cancel_token)
     script_data = json.loads((project_dir / "script.json").read_text(encoding="utf-8"))
     scenes = script_data.get("scenes") or []
     if not scenes:
@@ -612,7 +625,9 @@ def _run_remotion_render(
     job_id: str,
     progress_cb: ProgressCallback | None = None,
     log_cb: LogCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> Path:
+    check_cancelled(cancel_token)
     job_public = REMOTION_PUBLIC_JOBS / job_id
     job_public.mkdir(parents=True, exist_ok=True)
     props_file = job_public / "render_props.json"
@@ -648,34 +663,53 @@ def _run_remotion_render(
         errors="replace",
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    if cancel_token is not None:
+        cancel_token.register_process(proc)
 
     tail: list[str] = []
     last_pct = -1
-    if proc.stdout:
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            tail.append(line)
-            if len(tail) > 40:
-                tail.pop(0)
-            m_ren = re.search(r"Rendered\s+(\d+)\s*/\s*(\d+)", line)
-            if m_ren:
-                d_f, t_f = int(m_ren.group(1)), max(1, int(m_ren.group(2)))
-                frac = min(1.0, d_f / t_f)
-                pct = int(frac * 100)
-                if pct >= last_pct + 4 or d_f == t_f:
-                    last_pct = pct
-                    if progress_cb:
-                        progress_cb(0.18 + 0.80 * frac, f"Renderizando quadros ({d_f}/{t_f})...")
-            elif "Bundling" in line and progress_cb:
-                m_b = re.search(r"(\d+)%", line)
-                if m_b:
-                    progress_cb(0.08 + 0.08 * (int(m_b.group(1)) / 100.0), f"Empacotando Remotion ({m_b.group(1)}%)...")
+    ret = -1
+    try:
+        if proc.stdout:
+            for raw_line in proc.stdout:
+                if cancel_token is not None and cancel_token.is_cancelled:
+                    kill_process_tree(proc)
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                tail.append(line)
+                if len(tail) > 40:
+                    tail.pop(0)
+                m_ren = re.search(r"Rendered\s+(\d+)\s*/\s*(\d+)", line)
+                if m_ren:
+                    d_f, t_f = int(m_ren.group(1)), max(1, int(m_ren.group(2)))
+                    frac = min(1.0, d_f / t_f)
+                    pct = int(frac * 100)
+                    if pct >= last_pct + 4 or d_f == t_f:
+                        last_pct = pct
+                        if progress_cb:
+                            progress_cb(0.18 + 0.80 * frac, f"Renderizando quadros ({d_f}/{t_f})...")
+                elif "Bundling" in line and progress_cb:
+                    m_b = re.search(r"(\d+)%", line)
+                    if m_b:
+                        progress_cb(0.08 + 0.08 * (int(m_b.group(1)) / 100.0), f"Empacotando Remotion ({m_b.group(1)}%)...")
 
-    ret = proc.wait(timeout=1800)
-    shutil.rmtree(job_public, ignore_errors=True)
+        if cancel_token is not None and cancel_token.is_cancelled:
+            kill_process_tree(proc)
+            try:
+                output_mp4.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise JobCancelledError("Geração interrompida pelo usuário.")
+        ret = proc.wait(timeout=1800)
+    finally:
+        if cancel_token is not None:
+            cancel_token.unregister_process(proc)
+        shutil.rmtree(job_public, ignore_errors=True)
 
+    if cancel_token is not None and cancel_token.is_cancelled:
+        raise JobCancelledError("Geração interrompida pelo usuário.")
     if ret != 0 or not output_mp4.exists():
         raise RuntimeError(f"Erro no Remotion ({composition_id}):\n" + "\n".join(tail[-18:]))
 
@@ -837,8 +871,10 @@ def step4_render_documentary_16x9(
     project_dir: Path,
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> Path:
     """Renderiza o Mini-Documentário 16:9 (1920x1080@30fps) via Remotion `TcgDoc16x9`."""
+    check_cancelled(cancel_token)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     job_id = f"doc16x9_{stamp}"
     props = _build_staged_doc_props(project_dir, job_id=job_id, max_duration_sec=None)
@@ -850,6 +886,7 @@ def step4_render_documentary_16x9(
         job_id=job_id,
         progress_cb=progress_cb,
         log_cb=log_cb,
+        cancel_token=cancel_token,
     )
 
 
@@ -858,11 +895,13 @@ def step4_export_short_9x16(
     duration_sec: float = 45.0,
     log_cb: LogCallback | None = None,
     progress_cb: ProgressCallback | None = None,
+    cancel_token: CancellationToken | None = None,
 ) -> Path:
     """
     Exporta 1 Short de chamada 9:16 encerrando SEMPRE no fim da última cena completa entre 35s e 55s
     (NUNCA corta no meio de uma frase!) + fechamento falado e visual de 2.4s chamando pro vídeo completo.
     """
+    check_cancelled(cancel_token)
     timeline = json.loads((project_dir / "audio" / "timeline.json").read_text(encoding="utf-8"))
     scenes = timeline.get("scenes") or []
 
@@ -879,7 +918,7 @@ def step4_export_short_9x16(
     audio_dir = project_dir / "audio"
     orig_narr = Path(timeline["narrationPath"])
     trimmed_main = audio_dir / "_short_main_trim.wav"
-    subprocess.run(
+    run_cancellable_subprocess(
         [
             ffmpeg,
             "-y",
@@ -895,11 +934,11 @@ def step4_export_short_9x16(
             "pcm_s16le",
             str(trimmed_main),
         ],
+        cancel_token=cancel_token,
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         timeout=30,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
     real_main_dur = _wav_duration_sec(trimmed_main) if trimmed_main.exists() else cut_sec
@@ -926,13 +965,13 @@ def step4_export_short_9x16(
             log_cb=log_cb,
         )
         cta_norm = audio_dir / "_short_cta_norm.wav"
-        subprocess.run(
+        run_cancellable_subprocess(
             [ffmpeg, "-y", "-i", str(cta_raw), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(cta_norm)],
+            cancel_token=cancel_token,
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=25,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         real_cta_audio_dur = _wav_duration_sec(cta_norm)
         gap_wav = _write_silence_wav(audio_dir / "_short_cta_gap.wav", cta_pad_before)
@@ -947,13 +986,13 @@ def step4_export_short_9x16(
             encoding="utf-8",
         )
         merged_short = audio_dir / "narration_short.wav"
-        subprocess.run(
+        run_cancellable_subprocess(
             [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_f), "-c:a", "pcm_s16le", str(merged_short)],
+            cancel_token=cancel_token,
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         short_narr_wav = merged_short
         real_merged_dur = _wav_duration_sec(merged_short)
@@ -963,6 +1002,8 @@ def step4_export_short_9x16(
             log_cb,
             f"[Short9x16] CTA real medido: {real_cta_audio_dur:.2f}s + {cta_pad_after:.2f}s respiro -> total {total_short_sec:.2f}s (sem corte!).",
         )
+    except JobCancelledError:
+        raise
     except Exception as exc:
         _log(log_cb, f"[Short9x16] Aviso ao gerar voz do CTA final ({exc}); mantendo card visual de 3.6s.")
 
@@ -986,4 +1027,5 @@ def step4_export_short_9x16(
         job_id=job_id,
         progress_cb=progress_cb,
         log_cb=log_cb,
+        cancel_token=cancel_token,
     )

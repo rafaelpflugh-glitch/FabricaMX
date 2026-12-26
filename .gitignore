@@ -17,12 +17,22 @@ nichos/*/assets/broll/*.mkv
 nichos/*/assets/broll/*.webm
 nichos/*/assets/broll/scene_index.json
 
-# Segredos / chaves de API locais (NUNCA subir pro GitHub!)
+# Segredos / chaves de API / cookies / tokens OAuth locais (NUNCA subir pro GitHub!)
 secrets.json
+config.json
 .env
+*.env
+*cookies*.txt
+assets/credentials/
+assets/profiles/
+assets/browser_profiles/
 
-# Cache local de escudos e históricos por máquina
+# Cache local de mídia, B-Roll, personalidades, bancos SQLite e históricos por máquina
+assets/cache/
 assets/crests/
+*.db
+*.db-shm
+*.db-wal
 history.json
 nichos/*/history.json
 

@@ -42,6 +42,8 @@ GEMINI_TTS_MODELS = [
 GEMINI_VOICES = {
     "doc_charon": "Charon",
     "doc_puck": "Puck",
+    "sports_puck": "Puck",
+    "sports_charon": "Charon",
     "pack_leda": "Leda",
     "pack_puck": "Puck",
     "masculino_energetico": "Puck",
@@ -205,7 +207,7 @@ def synthesize_gemini_tts(
     for model in GEMINI_TTS_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=75)
+            resp = requests.post(url, headers=headers, json=payload, timeout=110)
         except Exception as exc:
             last_err = str(exc)
             continue
@@ -660,6 +662,205 @@ def generate_doc_suspense_bed(out_wav: Path, duration_sec: float = 36.0) -> Path
         loop_env = min(1.0, t / 0.8) * min(1.0, (duration_sec - t) / 0.8)
         sample = (pad * bar_env * 0.45 + pulse * 0.35) * loop_env
         struct.pack_into("<h", buf, i * 2, int(max(-0.88, min(0.88, sample)) * 32767))
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(buf)
+    return out_wav
+
+
+def generate_sports_sfx_pack(out_dir: Path) -> dict[str, Path]:
+    """
+    Sintetiza 3 SFX esportivos de alto impacto (100% sem copyright) para cortes rápidos estilo @yaguilas1:
+    - `whoosh`: whip-pan curto e agressivo (~0.24s)
+    - `bass_impact`: sub-bass punch para zoom_punch e tela dividida versus (~0.42s)
+    - `camera_shutter`: clique duplo seco de câmera DSLR para flash_cut (~0.19s)
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    two_pi = 2.0 * math.pi
+    result: dict[str, Path] = {}
+
+    # 1) sfx_whip_whoosh.wav (0.24s — corte whip-pan rápido com sweep de ar)
+    whoosh_p = out_dir / "sfx_whip_whoosh.wav"
+    if not whoosh_p.exists():
+        n_samp = int(sr * 0.24)
+        buf = bytearray(n_samp * 2)
+        seed = 5150
+        lp1 = 0.0
+        lp2 = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            frac = i / max(1, n_samp - 1)
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            # Bandpass sweep rápido: sobe de grave para agudo no pico e fecha seco
+            alpha_hi = 0.08 + 0.52 * (math.sin(math.pi * frac) ** 1.1)
+            alpha_lo = 0.02 + 0.14 * frac
+            lp1 += alpha_hi * (noise - lp1)
+            lp2 += alpha_lo * (noise - lp2)
+            bp = lp1 - lp2
+            env = (math.sin(math.pi * frac) ** 1.2)
+            air_tone = 0.26 * math.sin(two_pi * (160.0 + 780.0 * (frac ** 1.4)) * t) * env
+            val = max(-0.94, min(0.94, (bp * 1.65 + air_tone) * env * 0.92))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(whoosh_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["whoosh"] = whoosh_p
+
+    # 2) sfx_bass_impact.wav (0.42s — golpe sub-grave + transiente seco de broadcast)
+    bass_p = out_dir / "sfx_bass_impact.wav"
+    if not bass_p.exists():
+        n_samp = int(sr * 0.42)
+        buf = bytearray(n_samp * 2)
+        seed = 8080
+        phase = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            # Pitch drop agressivo de 150Hz para 44Hz
+            freq = 44.0 + 112.0 * math.exp(-t * 22.0)
+            phase += two_pi * freq / sr
+            sub_env = math.exp(-t * 6.5) * min(1.0, t * 320.0)
+            sub = math.tanh(1.6 * math.sin(phase)) * sub_env * 0.82
+            punch_click = noise * math.exp(-t * 75.0) * 0.45
+            val = max(-0.95, min(0.95, sub + punch_click))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(bass_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["bass_impact"] = bass_p
+
+    # 3) sfx_camera_shutter.wav (0.19s — disparo mecânico DSLR de 2 estágios)
+    shutter_p = out_dir / "sfx_camera_shutter.wav"
+    if not shutter_p.exists():
+        n_samp = int(sr * 0.19)
+        buf = bytearray(n_samp * 2)
+        seed = 3535
+        prev = 0.0
+        for i in range(n_samp):
+            t = i / sr
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+            hp = noise - 0.78 * prev
+            prev = noise
+            # Dois cliques secos (espelho sobe em t=0.00s, fecha em t=0.055s)
+            c1 = math.exp(-t * 115.0) * (0.85 * hp + 0.35 * math.sin(two_pi * 1650.0 * t))
+            c2 = 0.0
+            if t >= 0.055:
+                dt = t - 0.055
+                c2 = math.exp(-dt * 95.0) * (0.72 * hp + 0.30 * math.sin(two_pi * 1240.0 * dt))
+            val = max(-0.92, min(0.92, (c1 + c2) * 0.90))
+            struct.pack_into("<h", buf, i * 2, int(val * 32767))
+        with wave.open(str(shutter_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["camera_shutter"] = shutter_p
+
+    # 4) sfx_pointer_pop.wav (0.16s — pop nítido para setas vermelhas/amarelas e ??? animados)
+    pop_p = out_dir / "sfx_pointer_pop.wav"
+    if not pop_p.exists():
+        n_samp = int(sr * 0.16)
+        buf = bytearray(n_samp * 2)
+        for i in range(n_samp):
+            t = i / sr
+            freq = 440.0 + 620.0 * (1.0 - math.exp(-t * 34.0))
+            env = math.exp(-t * 24.0) * min(1.0, t * 280.0)
+            val = (0.76 * math.sin(two_pi * freq * t) + 0.18 * math.sin(two_pi * freq * 2.0 * t)) * env
+            struct.pack_into("<h", buf, i * 2, int(max(-0.92, min(0.92, val)) * 32767))
+        with wave.open(str(pop_p), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf)
+    result["pop"] = pop_p
+
+    return result
+
+
+def generate_sports_tension_bed(out_wav: Path, duration_sec: float = 30.0) -> Path:
+    """
+    Gera uma batida esportiva/tensa de plantão viral (128 BPM, loopável em 30s, 100% original).
+    Sub-bass pulsante em Lá menor + kick firme + hi-hat de ritmo rápido + pulso de tensão.
+    Feita para rodar a ~12% de volume sob a narração acelerada sem abafar a voz.
+    """
+    if out_wav.exists() and out_wav.stat().st_size > 100_000:
+        return out_wav
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    sr = 24000
+    n_samp = int(sr * duration_sec)
+    two_pi = 2.0 * math.pi
+    buf = bytearray(n_samp * 2)
+
+    bpm = 128.0
+    beat_s = 60.0 / bpm  # 0.46875s
+    sixteenth_s = beat_s / 4.0
+    # Progressão tensa de 4 compassos (Am -> F -> Dm -> E)
+    bass_roots = (55.00, 43.65, 36.71, 41.20)  # A1, F1, D1, E1
+    stab_notes = (
+        (220.00, 261.63, 329.63),  # Am
+        (174.61, 220.00, 261.63),  # F
+        (146.83, 174.61, 220.00),  # Dm
+        (164.81, 207.65, 246.94),  # E
+    )
+    bar_s = beat_s * 4.0
+    seed = 2026
+    prev_n = 0.0
+
+    for i in range(n_samp):
+        t = i / sr
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+        noise = (seed / 0x7FFFFFFF) * 2.0 - 1.0
+        hp_noise = noise - 0.85 * prev_n
+        prev_n = noise
+
+        bar_idx = int(t / bar_s) % len(bass_roots)
+        beat_in_bar = int(t / beat_s) % 4
+        bt = t % beat_s
+        step16 = int(t / sixteenth_s) % 16
+        st16 = t % sixteenth_s
+
+        # 1) Kick punchy em padrões de trap/esporte (tempos 0, 2.5, 3)
+        kick = 0.0
+        if step16 in (0, 6, 10, 12):
+            kt = st16
+            kf = 48.0 + 98.0 * math.exp(-kt * 28.0)
+            kick = 0.42 * math.sin(two_pi * kf * kt) * math.exp(-kt * 16.0)
+
+        # 2) Snare/clap seco nos tempos 2 e 4 (step16 == 4 ou 12 -> 4 e 12; deixemos 4 e 12 menos kick no 12)
+        snare = 0.0
+        if step16 in (4, 12):
+            snare = 0.24 * hp_noise * math.exp(-st16 * 32.0)
+
+        # 3) Hi-hat rápido (colcheias e semicolcheias de tensão)
+        hh_amp = 0.10 if (step16 % 2 == 0) else (0.06 if step16 in (7, 15) else 0.0)
+        hihat = hh_amp * hp_noise * math.exp(-st16 * 85.0)
+
+        # 4) Baixo pulsante oitavado (mantém urgência de plantão esportivo)
+        root = bass_roots[bar_idx]
+        bass_env = 0.45 + 0.55 * math.exp(-bt * 6.5)
+        bass = 0.26 * math.tanh(1.4 * math.sin(two_pi * root * t) + 0.4 * math.sin(two_pi * root * 2.0 * t)) * bass_env
+
+        # 5) Pulso de cordas/synth tenso no tempo 1 e 3
+        stab = 0.0
+        if beat_in_bar in (0, 2):
+            s_env = math.exp(-bt * 5.2) * min(1.0, bt * 90.0)
+            for nf in stab_notes[bar_idx]:
+                stab += 0.065 * math.sin(two_pi * nf * t) * s_env
+
+        loop_env = min(1.0, t / 0.25) * min(1.0, (duration_sec - t) / 0.25)
+        sample = (kick + snare + hihat + bass + stab) * loop_env
+        struct.pack_into("<h", buf, i * 2, int(max(-0.90, min(0.90, sample)) * 32767))
 
     with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(1)

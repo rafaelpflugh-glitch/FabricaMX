@@ -56,48 +56,98 @@ export type TcgDocProps = {
   closingCtaText?: string;
 };
 
-export interface PackHostAsset {
-  src: string;
-  isVideo: boolean;
+export type SportsTransitionType =
+  | "whip_left"
+  | "whip_right"
+  | "zoom_punch"
+  | "flash_cut";
+
+export type SportsLayoutMode =
+  | "fullscreen_video"
+  | "fullscreen_face"
+  | "framed_cinema";
+
+export type SportsPointerType = "arrow_red" | "arrow_yellow" | "question_marks";
+
+export interface SportsPointerOverlay {
+  type: SportsPointerType;
+  target_side: "left" | "right" | "center";
+  label?: string;
 }
 
-export interface PackCardItem {
-  name: string;
-  setName: string;
-  rarity: string;
-  priceUsd: number;
-  imageSrc: string;
-  isChase?: boolean;
+export type SportsVisualCalloutType = "stat_badge" | "list_marker";
+
+export interface SportsVisualCallout {
+  type: SportsVisualCalloutType;
+  text: string;
+  sublabel?: string;
 }
 
-export type PackSegmentKind =
-  | "intro"
-  | "opening_cut"
-  | "card"
-  | "chase_suspense"
-  | "card_chase"
-  | "outro";
-
-export interface PackSegment {
-  kind: PackSegmentKind;
+export interface SportsBeatItem {
+  index: number;
   startSec: number;
   endSec: number;
-  cardIndex: number;
+  text: string;
+  mediaType?: "video" | "image";
+  videoSrc?: string;
+  videoStartOffsetSec?: number;
+  imageSrc: string;
+  transition: SportsTransitionType;
+  motionMode: number;
+  width: number;
+  height: number;
+  aspectRatio: number;
+  sharpness: number;
+  hasFace: boolean;
+  focusX: number;
+  focusY: number;
+  layoutMode: SportsLayoutMode;
+  pointerOverlay?: SportsPointerOverlay | null;
+  visualCallout?: SportsVisualCallout | null;
 }
 
-export type PackOpening65sProps = {
-  game: "pokemon" | "magic";
-  setName: string;
-  hookTitle: string;
-  packCostUsd: number;
-  totalPulledUsd: number;
-  netPnlUsd: number;
+export interface SportsOpeningSplit {
+  leftSrc: string;
+  leftMediaType: "video" | "image";
+  leftFocusX: number;
+  leftFocusY: number;
+  rightSrc: string;
+  rightMediaType: "video" | "image";
+  rightFocusX: number;
+  rightFocusY: number;
+  leftLabel?: string;
+  rightLabel?: string;
+}
+
+export interface SportsVersusCard {
+  beatIndex: number;
+  leftLabel: string;
+  rightLabel: string;
+  question: string;
+  leftImageSrc: string;
+  leftMediaType?: "video" | "image";
+  rightImageSrc: string;
+  rightMediaType?: "video" | "image";
+  leftFocusX?: number;
+  leftFocusY?: number;
+  rightFocusX?: number;
+  rightFocusY?: number;
+}
+
+export type SportsViral65sProps = {
+  badgeText: string;
+  headlineBanner: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
   durationSec: number;
+  audioDurationSec?: number;
+  durationInFrames?: number;
   fps?: number;
-  cards: PackCardItem[];
-  segments: PackSegment[];
+  beats: SportsBeatItem[];
+  openingSplit?: SportsOpeningSplit;
+  versusCard?: SportsVersusCard;
   words: WordCue[];
-  hostMedia: Record<string, PackHostAsset>;
   narrationAudioSrc?: string;
   musicAudioSrc?: string;
   musicVolume?: number;

@@ -1,0 +1,629 @@
+{
+  "version": "1.0",
+  "league_trusted_domains": {
+    "LIGA MX": [
+      "tudn.com",
+      "espn.com.mx",
+      "espndeportes.espn.com",
+      "mediotiempo.com",
+      "record.com.mx",
+      "clarosports.com",
+      "mexico.as.com",
+      "foxsports.com.mx",
+      "tvazteca.com",
+      "vamoscruzazul.bolavip.com",
+      "bolavip.com/mx",
+      "365scores.com",
+      "soyfutbol.com"
+    ],
+    "NBA": [
+      "espn.com",
+      "cbssports.com",
+      "sports.yahoo.com",
+      "nba.com",
+      "nfl.com",
+      "bleacherreport.com",
+      "si.com"
+    ],
+    "NFL": [
+      "espn.com",
+      "cbssports.com",
+      "sports.yahoo.com",
+      "nba.com",
+      "nfl.com",
+      "bleacherreport.com",
+      "si.com"
+    ]
+  },
+  "profiles": {
+    "club_america": {
+      "id": "club_america",
+      "preset_ids": ["ligamx_america"],
+      "is_club": true,
+      "club_name": "Club América",
+      "league": "LIGA MX",
+      "language": "ES-MX",
+      "youtube_channel_id": "",
+      "tiktok_handle": "",
+      "tiktok_upload_url": "https://www.tiktok.com/tiktokstudio/upload",
+      "browser_profile_dir": "assets/browser_profiles/club_america",
+      "chrome_profile_name": "",
+      "editorial_dna": {
+        "channel_brand": "El Nido En Corto",
+        "stance": "Canal apasionado de la afición azulcrema: orgullo por la grandeza y los títulos del América, tono de grada y vestidor en Coapa, debate exigente pero SIEMPRE desde el lado del club (NUNCA sonar como rival ni atacar gratuitamente a la institución).",
+        "banned_title_frames": [
+          "Fracasó en América",
+          "Ridículo del América",
+          "Humillación azulcrema",
+          "Vergüenza en Coapa"
+        ],
+        "reframe_rules": "Si la nota trae un titular negativo o sobre un exjugador, reescríbelo desde la perspectiva azulcrema (contraste con la exigencia de Coapa, curiosidad de '¿lo recuerdas?' o debate constructivo sobre la directiva)."
+      },
+      "nicknames": [
+        "Águilas",
+        "Azulcremas",
+        "Millonetas",
+        "Los de Coapa",
+        "El Más Grande"
+      ],
+      "stadium": "Estadio Azteca (Coloso de Santa Úrsula) / Estadio Ciudad de los Deportes",
+      "training_ground": "Coapa / El Nido Águila",
+      "fanbase": {
+        "names": [
+          "El Americanismo",
+          "La Monumental",
+          "Ritual del Kaoz",
+          "La Afición Azulcrema"
+        ],
+        "identity": "Afición más exigente y polarizante de México; acostumbra llenar el Coloso con banderas monumentales, humo amarillo y azul, y cánticos de grandeza donde el subcampeonato se vive como fracaso.",
+        "crisis_and_signing_reaction": "Ante crisis, bajas clave o cambios en la directiva de Coapa, el americanismo explota en redes y en la tribuna exigiendo títulos inmediatos y fichajes bomba; si llega un refuerzo de peso, la afición lo arropa desde el aeropuerto y llena el estadio, pero si no rinde en tres jornadas le llueven abucheos.",
+        "fan_broll_queries": [
+          "aficion Club America La Monumental tribuna banderas estadio",
+          "Ritual del Kaoz Club America hinchada humo amarillo estadio",
+          "aficionados Club America Estadio Azteca cantando recibimiento",
+          "porra Club America estadio Ciudad de los Deportes tribuna"
+        ]
+      },
+      "rivals": [
+        "Chivas de Guadalajara (Clásico Nacional — rivalidad histórica y orgullo de títulos)",
+        "Cruz Azul (Clásico Joven — finales dramáticas y dominio reciente)",
+        "Pumas UNAM (Clásico Capitalino — choque de identidades en CDMX)"
+      ],
+      "colors_primary": [
+        "amarillo crema (#FACC15)",
+        "azul marino (#0A2463)",
+        "acentos rojo oscuro"
+      ],
+      "forbidden_visuals": [
+        "Camiseta verde de la Selección Mexicana (El Tri / Mundial / Copa América)",
+        "Camiseta rayada rojiblanca de Chivas de Guadalajara",
+        "Estadios vacíos o estadios claramente pertenecientes a otros clubes (Estadio Akron, CU, Estadio BBVA)",
+        "Escudos recortados o pegados como sticker sobre fotos",
+        "Mesas redondas de TV, comentaristas en estudio (FOX Sports, TUDN, ESPN Deportes, Fútbol Picante)",
+        "Clubes homónimos de Sudamérica o Brasil (América de Cali, América-MG, América-RN, América-PE)"
+      ],
+      "forbidden_broll_keywords": [
+        "seleccion mexicana",
+        "el tri",
+        "tricolor",
+        "mundial",
+        "copa america",
+        "nations league",
+        "america de cali",
+        "america mg",
+        "america mineiro",
+        "america rn",
+        "america pe"
+      ],
+      "slang_and_tone": [
+        "en Coapa",
+        "el Nido",
+        "el americanismo",
+        "la grada azulcrema",
+        "fichaje bomba",
+        "directiva",
+        "vestidor",
+        "tricampeón",
+        "no hay margen de error",
+        "la presión del Azteca",
+        "sin rodeos",
+        "ojo con esto"
+      ],
+      "trusted_domains": [
+        "tudn.com",
+        "espn.com.mx",
+        "espndeportes.espn.com",
+        "mediotiempo.com",
+        "record.com.mx",
+        "clarosports.com",
+        "mexico.as.com",
+        "foxsports.com.mx",
+        "tvazteca.com",
+        "bolavip.com/mx",
+        "365scores.com",
+        "soyfutbol.com"
+      ],
+      "insiders": [
+        "Julio Ibáñez",
+        "César Caballero",
+        "Jonatan Peña",
+        "Rubén Rodríguez",
+        "Gibrán Araige",
+        "@ClubAmerica"
+      ],
+      "x_rss_bridges": [],
+      "match_tokens": [
+        "america",
+        "aguilas",
+        "azulcrema",
+        "coapa",
+        "azteca",
+        "jardine",
+        "banos",
+        "henry martin",
+        "malagon",
+        "fidalgo",
+        "zendejas"
+      ]
+    },
+    "chivas": {
+      "id": "chivas",
+      "preset_ids": ["ligamx_chivas", "ligamx_chivas_cruzazul"],
+      "is_club": true,
+      "club_name": "Chivas de Guadalajara",
+      "league": "LIGA MX",
+      "language": "ES-MX",
+      "youtube_channel_id": "",
+      "tiktok_handle": "",
+      "tiktok_upload_url": "https://www.tiktok.com/tiktokstudio/upload",
+      "browser_profile_dir": "assets/browser_profiles/chivas",
+      "chrome_profile_name": "",
+      "editorial_dna": {
+        "channel_brand": "Verde Valle En Corto",
+        "stance": "Canal de la afición rojiblanca: orgullo por jugar con puros mexicanos y por la historia del Rebaño Sagrado, tono cercano de grada en el Akron, debate constructivo sin sonar nunca como rival.",
+        "banned_title_frames": [
+          "Fracasó en Chivas",
+          "Ridículo de Chivas",
+          "Humillación rojiblanca",
+          "Vergüenza en Guadalajara"
+        ],
+        "reframe_rules": "Si la prensa publica un titular derrotista o sobre un exjugador, reenfócalo desde el orgullo chivahermano (curiosidad, balance deportivo o debate serio sobre Verde Valle)."
+      },
+      "nicknames": [
+        "Chivas",
+        "El Rebaño Sagrado",
+        "Rojiblancos",
+        "El Guadalajara",
+        "El Campeonísimo"
+      ],
+      "stadium": "Estadio Akron (Zapopan, Guadalajara)",
+      "training_ground": "Verde Valle",
+      "fanbase": {
+        "names": [
+          "La Afición Rojiblanca",
+          "La Irreverente",
+          "La Legión 1908",
+          "Chivahermanos"
+        ],
+        "identity": "Orgullo nacionalista por jugar solo con mexicanos; una afición masiva y apasionada que convierte cada partido en Guadalajara o de visita en una fiesta rojiblanca con bengalas, tambores y cánticos.",
+        "crisis_and_signing_reaction": "Los chivahermanos exigen refuerzos mexicanos de selección y reclaman fuerte a la directiva de Amaury Vergara cuando el América saca ventaja en títulos; cada rumor de bomba mexicana en Verde Valle ilusiona a toda la tribuna del Akron.",
+        "fan_broll_queries": [
+          "aficion Chivas Estadio Akron recibimiento humo rojo blanco",
+          "La Irreverente Chivas Guadalajara tribuna cantando estadio",
+          "chivahermanos Estadio Akron porra banderas Guadalajara"
+        ]
+      },
+      "rivals": [
+        "Club América (Clásico Nacional — la eterna batalla por ser el más grande de México)",
+        "Atlas (Clásico Tapatío — orgullo absoluto de Guadalajara)",
+        "Cruz Azul (duelo entre grandes por protagonismo en Liguilla)"
+      ],
+      "colors_primary": [
+        "rojo (#DC2626)",
+        "blanco (#FFFFFF)",
+        "azul marino (#1E3A8A)"
+      ],
+      "forbidden_visuals": [
+        "Camiseta verde de la Selección Mexicana (El Tri)",
+        "Camiseta amarilla del Club América como protagonista del club",
+        "Estadio Azteca o instalaciones de Coapa / La Noria",
+        "Mesas redondas de TV o estudios de comentaristas"
+      ],
+      "forbidden_broll_keywords": [
+        "seleccion mexicana",
+        "el tri",
+        "tricolor",
+        "mundial",
+        "copa america",
+        "nations league"
+      ],
+      "slang_and_tone": [
+        "en Verde Valle",
+        "el Rebaño Sagrado",
+        "los chivahermanos",
+        "en el Akron",
+        "puro mexicano",
+        "la grada rojiblanca",
+        "el vestidor tapatío",
+        "presión en Guadalajara"
+      ],
+      "trusted_domains": [
+        "tudn.com",
+        "espn.com.mx",
+        "espndeportes.espn.com",
+        "mediotiempo.com",
+        "record.com.mx",
+        "clarosports.com",
+        "mexico.as.com",
+        "foxsports.com.mx",
+        "tvazteca.com",
+        "bolavip.com/mx",
+        "365scores.com",
+        "soyfutbol.com"
+      ],
+      "insiders": [
+        "Jesús Bernal",
+        "Erick López",
+        "César Huerta",
+        "José María Garrido",
+        "César Luis Merlo",
+        "@Chivas"
+      ],
+      "x_rss_bridges": [],
+      "match_tokens": [
+        "chivas",
+        "guadalajara",
+        "rebano",
+        "akron",
+        "verde valle",
+        "chivahermanos",
+        "chicharito",
+        "piojo alvarado",
+        "amaury vergara"
+      ]
+    },
+    "cruz_azul": {
+      "id": "cruz_azul",
+      "preset_ids": ["ligamx_cruzazul", "ligamx_chivas_cruzazul"],
+      "is_club": true,
+      "club_name": "Cruz Azul",
+      "league": "LIGA MX",
+      "language": "ES-MX",
+      "youtube_channel_id": "UCT8Xr3cQ5sMkdECJMcH-0MQ",
+      "tiktok_handle": "lanoriaencorto",
+      "tiktok_upload_url": "https://www.tiktok.com/tiktokstudio/upload",
+      "browser_profile_dir": "assets/browser_profiles/cruz_azul",
+      "chrome_profile_name": "",
+      "editorial_dna": {
+        "channel_brand": "La Noria En Corto",
+        "stance": "Canal oficial de la afición celeste (La Noria En Corto): orgullo total por La Máquina bicampeona, tono apasionado, cercano y de resenha de grada/tribuna; análisis honesto y debate constructivo de directiva o plantel, pero NUNCA sonar como rival, NUNCA burlarse ni atacar gratuitamente a la institución.",
+        "banned_title_frames": [
+          "Fracasó en Cruz Azul",
+          "Ridículo de Cruz Azul",
+          "Humillación celeste",
+          "Cruzazuleada",
+          "Otro fracaso de Cruz Azul",
+          "Vergüenza en La Noria"
+        ],
+        "reframe_rules": "PROHIBIDO copiar titulares depreciativos o derrotistas de la prensa (como 'Fracasó en Cruz Azul'). Cuando la fuente traiga un enfoque negativo o hable de un exjugador, reescríbelo siempre bajo la óptica celeste: contraste con el gran momento actual de La Máquina bicampeona, curiosidad tipo '¿Lo recuerdas? Ex de Cruz Azul...', o debate constructivo de proyecto/directiva."
+      },
+      "nicknames": [
+        "La Máquina",
+        "Los Celestes",
+        "La Máquina Cementera",
+        "Los de La Noria"
+      ],
+      "stadium": "Estadio Ciudad de los Deportes / Estadio Olímpico Universitario",
+      "training_ground": "La Noria",
+      "fanbase": {
+        "names": [
+          "La Sangre Azul",
+          "La Afición Celeste",
+          "El Pueblo Cementero"
+        ],
+        "identity": "Afición fiel, intensa y orgullosa de La Máquina bicampeona que pinta las gradas de azul celeste con trapos gigantes, cánticos y pasión incondicional.",
+        "crisis_and_signing_reaction": "La afición celeste celebra con orgullo el futbol protagonista y el proyecto sólido de La Noria, debatiendo con pasión cada refuerzo, renovación y movimiento del plantel desde la grada.",
+        "fan_broll_queries": [
+          "La Sangre Azul Cruz Azul tribuna banderas humo azul estadio",
+          "aficion Cruz Azul cantando estadio recibimiento celeste",
+          "hinchada Cruz Azul Estadio Ciudad de los Deportes tribuna"
+        ]
+      },
+      "rivals": [
+        "Club América (Clásico Joven)",
+        "Pumas UNAM (duelo capitalino)",
+        "Chivas de Guadalajara (choque de aficiones grandes)"
+      ],
+      "colors_primary": [
+        "azul celeste (#0284C7)",
+        "blanco (#FFFFFF)",
+        "rojo acento (#DC2626)"
+      ],
+      "forbidden_visuals": [
+        "Camiseta verde de la Selección Mexicana (El Tri)",
+        "Camiseta amarilla del Club América o rayada de Chivas como protagonista",
+        "Estadio Akron o instalaciones de Coapa",
+        "Mesas redondas de TV o estudios de comentaristas"
+      ],
+      "forbidden_broll_keywords": [
+        "seleccion mexicana",
+        "el tri",
+        "tricolor",
+        "mundial",
+        "copa america",
+        "nations league"
+      ],
+      "slang_and_tone": [
+        "en La Noria",
+        "La Máquina",
+        "la Sangre Azul",
+        "la grada celeste",
+        "el vestidor cementero",
+        "orgullo celeste",
+        "la afición azul",
+        "sin rodeos"
+      ],
+      "trusted_domains": [
+        "tudn.com",
+        "espn.com.mx",
+        "espndeportes.espn.com",
+        "mediotiempo.com",
+        "record.com.mx",
+        "clarosports.com",
+        "mexico.as.com",
+        "foxsports.com.mx",
+        "tvazteca.com",
+        "vamoscruzazul.bolavip.com",
+        "bolavip.com/mx",
+        "365scores.com",
+        "soyfutbol.com"
+      ],
+      "insiders": [
+        "Adrián Esparza Oteo",
+        "León Lecanda",
+        "César Luis Merlo",
+        "Carlos Córdova",
+        "Ike Carrera",
+        "@CruzAzul"
+      ],
+      "x_rss_bridges": [],
+      "match_tokens": [
+        "cruz azul",
+        "maquina",
+        "celestes",
+        "la noria",
+        "sangre azul",
+        "cementeros",
+        "kevin mier",
+        "sepulveda"
+      ]
+    },
+    "la_lakers": {
+      "id": "la_lakers",
+      "preset_ids": ["nba_lakers", "nfl_nba_drama"],
+      "is_club": true,
+      "club_name": "Los Angeles Lakers",
+      "league": "NBA",
+      "language": "EN-US",
+      "youtube_channel_id": "",
+      "tiktok_handle": "",
+      "tiktok_upload_url": "https://www.tiktok.com/tiktokstudio/upload",
+      "browser_profile_dir": "assets/browser_profiles/la_lakers",
+      "chrome_profile_name": "",
+      "editorial_dna": {
+        "channel_brand": "Lake Show Insider",
+        "stance": "Passionate pro-Lakers fan channel voice: championship pride in the Purple and Gold, sharp locker-room banter and constructive front-office debate, NEVER sounding like a rival hater or mocking the franchise.",
+        "banned_title_frames": [
+          "Lakers Embarrassment",
+          "Lakers Total Failure",
+          "Lakers Laughingstock"
+        ],
+        "reframe_rules": "Never echo hostile rival headlines verbatim; reframe negative or former-player news through a Laker Nation lens (curiosity, roster perspective, or constructive trade/rotation debate)."
+      },
+      "nicknames": [
+        "Lakers",
+        "Purple and Gold",
+        "Lake Show",
+        "LA"
+      ],
+      "stadium": "Crypto.com Arena (Los Angeles)",
+      "training_ground": "UCLA Health Training Center (El Segundo)",
+      "fanbase": {
+        "names": [
+          "Laker Nation",
+          "Purple and Gold faithful",
+          "Crypto.com Arena crowd"
+        ],
+        "identity": "Global championship-or-bust fanbase with Hollywood spotlight, zero patience for rebuilds, and unmatched pressure on superstars and the front office.",
+        "crisis_and_signing_reaction": "When trade rumors drop or rotations collapse, Laker Nation lights up social media demanding Rob Pelinka go all-in for banner #18; one bad stretch puts coaches and role players on the hot seat overnight.",
+        "fan_broll_queries": [
+          "Lakers fans Crypto.com Arena crowd standing ovation atmosphere",
+          "Laker Nation arena crowd chants playoff atmosphere Los Angeles",
+          "Los Angeles Lakers pregame intros crowd lights Crypto Arena"
+        ]
+      },
+      "rivals": [
+        "Boston Celtics (historic NBA banner race — eternal rivalry)",
+        "LA Clippers (Battle of LA — city supremacy)",
+        "Denver Nuggets & Golden State Warriors (modern Western Conference nemeses)"
+      ],
+      "colors_primary": [
+        "purple (#552583)",
+        "gold (#FDB927)"
+      ],
+      "forbidden_visuals": [
+        "Team USA Olympic jerseys when covering Lakers club news",
+        "Boston Celtics green jerseys presented as Lakers",
+        "Football/soccer stadiums or NFL gear",
+        "TV debate desks (First Take, Undisputed, Inside the NBA studio panels)"
+      ],
+      "forbidden_broll_keywords": [
+        "team usa",
+        "olympics",
+        "fiba",
+        "first take",
+        "undisputed",
+        "get up",
+        "nba today"
+      ],
+      "slang_and_tone": [
+        "Laker Nation",
+        "Purple and Gold",
+        "championship or bust",
+        "front office",
+        "trade deadline",
+        "locker room",
+        "banner #18",
+        "hot seat",
+        "all-in",
+        "in El Segundo"
+      ],
+      "trusted_domains": [
+        "espn.com",
+        "cbssports.com",
+        "sports.yahoo.com",
+        "nba.com",
+        "nfl.com",
+        "bleacherreport.com",
+        "si.com"
+      ],
+      "insiders": [
+        "Shams Charania",
+        "Dave McMenamin",
+        "Jovan Buha",
+        "Dan Woike",
+        "Chris Haynes",
+        "@Lakers"
+      ],
+      "x_rss_bridges": [],
+      "match_tokens": [
+        "lakers",
+        "los angeles lakers",
+        "lebron",
+        "lebron james",
+        "luka doncic",
+        "austin reaves",
+        "redick",
+        "jj redick",
+        "pelinka",
+        "rob pelinka",
+        "jeanie buss",
+        "crypto.com arena",
+        "purple and gold",
+        "laker nation",
+        "el segundo"
+      ]
+    },
+    "dallas_cowboys": {
+      "id": "dallas_cowboys",
+      "preset_ids": ["nfl_cowboys", "nfl_nba_drama"],
+      "is_club": true,
+      "club_name": "Dallas Cowboys",
+      "league": "NFL",
+      "language": "EN-US",
+      "youtube_channel_id": "",
+      "tiktok_handle": "",
+      "tiktok_upload_url": "https://www.tiktok.com/tiktokstudio/upload",
+      "browser_profile_dir": "assets/browser_profiles/dallas_cowboys",
+      "chrome_profile_name": "",
+      "editorial_dna": {
+        "channel_brand": "Star Report Daily",
+        "stance": "Passionate pro-Cowboys fan channel voice: loyal Cowboys Nation perspective, sharp constructive debate on roster and front office, NEVER sounding like an Eagles/rival troll mocking the team.",
+        "banned_title_frames": [
+          "Cowboys Laughingstock",
+          "Cowboys Total Failure",
+          "Dallas Embarrassment"
+        ],
+        "reframe_rules": "Never echo rival clickbait attacks verbatim; reframe negative or former-player news through Cowboys Nation curiosity and constructive football debate."
+      },
+      "nicknames": [
+        "Cowboys",
+        "America's Team",
+        "The Star",
+        "Silver and Blue"
+      ],
+      "stadium": "AT&T Stadium (Jerry World, Arlington TX)",
+      "training_ground": "The Star in Frisco",
+      "fanbase": {
+        "names": [
+          "Cowboys Nation",
+          "AT&T Stadium crowd",
+          "Dallas faithful"
+        ],
+        "identity": "Loudest, most scrutinized NFL fanbase in America; fiercely loyal, deeply frustrated by the decades-long Super Bowl drought, and hyper-reactive to every word out of Frisco.",
+        "crisis_and_signing_reaction": "Cowboys Nation erupts over Jerry Jones contract standoffs, cap management, and playoff collapses — turning every press conference at The Star into a national debate.",
+        "fan_broll_queries": [
+          "Dallas Cowboys fans AT&T Stadium crowd atmosphere game day",
+          "Cowboys Nation tailgate stadium crowd cheers Arlington",
+          "Dallas Cowboys tunnel entrance AT&T Stadium crowd"
+        ]
+      },
+      "rivals": [
+        "Philadelphia Eagles (NFC East blood rivalry)",
+        "New York Giants & Washington Commanders (division rivals)",
+        "San Francisco 49ers & Green Bay Packers (playoff nemeses)"
+      ],
+      "colors_primary": [
+        "navy blue (#041E42)",
+        "silver (#869397)",
+        "white (#FFFFFF)"
+      ],
+      "forbidden_visuals": [
+        "NBA basketball courts or soccer pitches",
+        "Philadelphia Eagles green jerseys as protagonist team",
+        "TV debate desks (First Take, Undisputed, Get Up, NFL Live panels)"
+      ],
+      "forbidden_broll_keywords": [
+        "first take",
+        "undisputed",
+        "get up",
+        "speak",
+        "pat mcafee",
+        "nfl live"
+      ],
+      "slang_and_tone": [
+        "Cowboys Nation",
+        "The Star in Frisco",
+        "Jerry World",
+        "America's Team",
+        "Super Bowl drought",
+        "cap space",
+        "locker room",
+        "NFC East",
+        "hot seat",
+        "all-in"
+      ],
+      "trusted_domains": [
+        "espn.com",
+        "cbssports.com",
+        "sports.yahoo.com",
+        "nba.com",
+        "nfl.com",
+        "bleacherreport.com",
+        "si.com"
+      ],
+      "insiders": [
+        "Adam Schefter",
+        "Ian Rapoport",
+        "Jane Slater",
+        "Clarence Hill",
+        "Todd Archer",
+        "@dallascowboys"
+      ],
+      "x_rss_bridges": [],
+      "match_tokens": [
+        "cowboys",
+        "dallas cowboys",
+        "dak",
+        "dak prescott",
+        "jerry jones",
+        "ceedee",
+        "ceedee lamb",
+        "micah parsons",
+        "frisco",
+        "at&t stadium",
+        "cowboys nation"
+      ]
+    }
+  }
+}

@@ -1,9 +1,9 @@
 import React from "react";
 import { Composition } from "remotion";
-import { PackOpening65s } from "./compositions/PackOpening65s";
+import { SportsViral65s } from "./compositions/SportsViral65s";
 import { TcgDoc16x9 } from "./compositions/TcgDoc16x9";
 import { TcgDocShort9x16 } from "./compositions/TcgDocShort9x16";
-import { PackOpening65sProps, TcgDocProps } from "./types";
+import { SportsViral65sProps, TcgDocProps } from "./types";
 
 const DEFAULT_DOC_PROPS: TcgDocProps = {
   title: "The $3.5M Fake Pokémon Box Scam",
@@ -15,39 +15,41 @@ const DEFAULT_DOC_PROPS: TcgDocProps = {
   words: [],
 };
 
-const DEFAULT_PACK_PROPS: PackOpening65sProps = {
-  game: "pokemon",
-  setName: "Pokémon 151",
-  hookTitle: "$14.99 POKÉMON 151 PACK",
-  packCostUsd: 14.99,
-  totalPulledUsd: 42.5,
-  netPnlUsd: 27.51,
+const DEFAULT_SPORTS_PROPS: SportsViral65sProps = {
+  badgeText: "ÚLTIMA HORA • LIGA MX",
+  headlineBanner: "¿TRAICIÓN EN COAPA?",
+  primaryColor: "#FACC15",
+  secondaryColor: "#0A2463",
+  accentColor: "#FACC15",
   durationSec: 65,
   fps: 30,
-  cards: [],
-  segments: [],
+  beats: [],
   words: [],
-  hostMedia: {},
 };
 
 export const RemotionRoot: React.FC = () => {
   return (
     <>
       <Composition
-        id="PackOpening65s"
-        component={PackOpening65s}
+        id="SportsViral65s"
+        component={SportsViral65s}
         width={1080}
         height={1920}
         fps={30}
         durationInFrames={1950}
-        defaultProps={DEFAULT_PACK_PROPS}
+        defaultProps={DEFAULT_SPORTS_PROPS}
         calculateMetadata={({ props }) => {
-          const p = props as PackOpening65sProps;
+          const p = props as SportsViral65sProps;
           const fps = p.fps || 30;
-          const dur = Math.max(60, p.durationSec || 65);
+          const audioSec = Math.max(5, Number(p.audioDurationSec ?? p.durationSec ?? 65));
+          const computedFrames = Math.ceil((audioSec + 0.45) * fps);
+          const durationInFrames =
+            typeof p.durationInFrames === "number" && p.durationInFrames > 0
+              ? Math.ceil(p.durationInFrames)
+              : computedFrames;
           return {
             fps,
-            durationInFrames: Math.round(dur * fps),
+            durationInFrames,
             width: 1080,
             height: 1920,
           };
