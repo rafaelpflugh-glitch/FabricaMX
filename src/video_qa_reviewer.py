@@ -1,4 +1,4 @@
-"""Revisor Automático de QA Multimodal via Gemini 2.5 Flash Files API.
+"""Revisor Automático de QA Multimodal via Gemini 3 Flash Files API (`gemini-3-flash-preview`).
 
 Assiste ao `.mp4` final renderizado junto com resumo do `sports_job_data.json`, `.srt` e
 os últimos 5 títulos do canal, devolvendo auditoria estruturada:
@@ -31,46 +31,19 @@ LogCallback = Callable[[str], None]
 
 GEMINI_FILES_UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
 GEMINI_V1BETA_BASE = "https://generativelanguage.googleapis.com/v1beta"
-QA_DEFAULT_MODEL = GEMINI_VISION_MODELS[0]
+QA_PRIMARY_MODEL = "gemini-3-flash-preview"
+QA_DEFAULT_MODEL = QA_PRIMARY_MODEL
+QA_MAX_ATTEMPTS = 3
+QA_RETRY_BACKOFF_SECONDS: tuple[float, ...] = (3.0, 6.0)
 
-# Ordem padrão ("Flash"): prioriza gemini-3-flash-preview (HTTP 200 confirmado) + demais 3.x Flash / gemini-flash-latest!
-QA_MODEL_CANDIDATES: tuple[str, ...] = GEMINI_VISION_MODELS
-# Ordem rigorosa ("Pro"): gemini-3.1-pro-preview primeiro, com fallback imediato na mesma cadeia Vision!
-QA_MODEL_CANDIDATES_PRO: tuple[str, ...] = ("gemini-3.1-pro-preview", *GEMINI_VISION_MODELS)
+# Modelo único oficial do Olho Clínico (zero fallback para modelos 2.5 descontinuados!)
+QA_MODEL_CANDIDATES: tuple[str, ...] = (QA_PRIMARY_MODEL,)
+QA_MODEL_CANDIDATES_PRO: tuple[str, ...] = (QA_PRIMARY_MODEL,)
 
 COOLDOWN_REPETITION_MAX_RATIO = 0.40
 
 VALID_QA_VERDICTS = ("APROVADO", "REVISAR", "REPROVADO")
 VALID_QA_ACTIONS = ("POSTAR DIRETO", "AJUSTAR METADADOS", "REGERAR VÍDEO")
-
-
-def _discover_fallback_flash_models(api_key: str, already_tried: set[str]) -> list[str]:
-    """Consulta dinamicamente `/v1beta/models` para encontrar modelos Gemini 3.x Flash disponíveis (nunca `-lite`/`-tts`/`-image`)."""
-    if not api_key:
-        return []
-    try:
-        r = requests.get(f"{GEMINI_V1BETA_BASE}/models", params={"key": api_key}, timeout=12)
-        if r.status_code != 200:
-            return []
-        found: list[str] = []
-        for m in (r.json() or {}).get("models") or []:
-            methods = m.get("supportedGenerationMethods") or []
-            if "generateContent" not in methods:
-                continue
-            raw_name = str(m.get("name") or "").removeprefix("models/").strip()
-            low = raw_name.lower()
-            if not raw_name or raw_name in already_tried:
-                continue
-            if "flash" not in low:
-                continue
-            if any(skip in low for skip in ("lite", "tts", "image", "omni", "live", "embedding", "preview-tts")):
-                continue
-            found.append(raw_name)
-        # Prioriza versões mais recentes (ex.: gemini-3.9-flash > gemini-3.8-flash > gemini-3.5-flash)
-        found.sort(reverse=True)
-        return found[:3]
-    except Exception:
-        return []
 
 _TITLE_DANGLING_WORDS = {
     "de", "del", "al", "a", "en", "por", "para", "con", "sin", "sobre", "tras", "ante",
@@ -80,11 +53,8 @@ _TITLE_DANGLING_WORDS = {
 
 
 def get_qa_model_candidates(config: dict[str, Any] | None = None) -> tuple[str, ...]:
-    """Seleciona a ordem de modelos do auditor QA conforme `qa_auditor_mode` ('flash' ou 'pro')."""
-    mode = str((config or {}).get("qa_auditor_mode") or "flash").strip().lower()
-    if "pro" in mode or "rigoroso" in mode:
-        return QA_MODEL_CANDIDATES_PRO
-    return QA_MODEL_CANDIDATES
+    """Retorna exclusivamente `gemini-3-flash-preview` (modelo único com retry/backoff exponencial)."""
+    return (QA_PRIMARY_MODEL,)
 
 
 def detect_title_truncation_defect(youtube_title: str) -> str:
@@ -756,7 +726,8 @@ def review_rendered_video_qa(
     log_cb: LogCallback | None = None,
 ) -> dict[str, Any]:
     """
-    Executa revisão multimodal real do `.mp4` renderizado via Gemini 2.5 Flash Files API.
+    Executa revisão multimodal real do `.mp4` renderizado via Gemini Files API (`gemini-3-flash-preview`,
+    modelo único com retry/backoff exponencial de 3s/6s em 3 tentativas).
     Sempre apaga o vídeo remoto no bloco `finally`.
     """
     vp = Path(mp4_path)
@@ -915,24 +886,20 @@ Respond ONLY with valid JSON in Brazilian Portuguese (for notes, highlights, and
 
     remote_file_name = ""
     tmp_dir_obj = tempfile.TemporaryDirectory(prefix="fabricatk_qa_")
-    model_candidates = get_qa_model_candidates(config)
+    cand_model = QA_PRIMARY_MODEL
     try:
         upload_target = _make_lightweight_qa_proxy(vp, Path(tmp_dir_obj.name), log_cb=log_cb)
         remote_file_name, file_uri = _upload_video_to_gemini_files(upload_target, api_key=api_key, log_cb=log_cb)
         last_err = ""
         text_out = ""
-        used_model = model_candidates[0]
-        tried_models: set[str] = set()
-        queue_models = list(model_candidates)
-        discovered_dynamic = False
+        used_model = cand_model
+        endpoint = f"{GEMINI_V1BETA_BASE}/models/{cand_model}:generateContent"
 
-        while queue_models:
-            cand_model = queue_models.pop(0)
-            if cand_model in tried_models:
-                continue
-            tried_models.add(cand_model)
-            _log(log_cb, f"[QA Olho Clínico] Auditando vídeo com {cand_model} (áudio, legendas, cortes, espanhol, fatos e título)...")
-            endpoint = f"{GEMINI_V1BETA_BASE}/models/{cand_model}:generateContent"
+        for attempt in range(1, QA_MAX_ATTEMPTS + 1):
+            _log(
+                log_cb,
+                f"[QA Olho Clínico] Auditando vídeo com {cand_model} (tentativa {attempt}/{QA_MAX_ATTEMPTS})...",
+            )
             try:
                 resp = requests.post(
                     endpoint,
@@ -957,25 +924,33 @@ Respond ONLY with valid JSON in Brazilian Portuguese (for notes, highlights, and
                 )
             except requests.exceptions.RequestException as req_exc:
                 last_err = f"{cand_model}: {type(req_exc).__name__}"
-                _log(log_cb, f"[QA Olho Clínico] {last_err} -> tentando próximo modelo...")
-                continue
-            if resp.status_code in (404, 429, 500, 503):
+                if attempt < QA_MAX_ATTEMPTS:
+                    wait_s = QA_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(QA_RETRY_BACKOFF_SECONDS) - 1)]
+                    _log(log_cb, f"[QA Olho Clínico] {last_err} -> aguardando {wait_s:.0f}s para retry...")
+                    time.sleep(wait_s)
+                    continue
+                break
+
+            if resp.status_code == 429 or 500 <= resp.status_code <= 599:
                 last_err = f"HTTP {resp.status_code} ({cand_model}): {resp.text[:160]}"
-                _log(log_cb, f"[QA Olho Clínico] HTTP {resp.status_code} em {cand_model} -> tentando próximo modelo...")
-                if not queue_models and not discovered_dynamic:
-                    discovered_dynamic = True
-                    dyn = _discover_fallback_flash_models(api_key, tried_models)
-                    if dyn:
-                        _log(log_cb, f"[QA Olho Clínico] Fallback dinâmico de modelos disponíveis: {', '.join(dyn)}")
-                        queue_models.extend(dyn)
-                continue
+                if attempt < QA_MAX_ATTEMPTS:
+                    wait_s = QA_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(QA_RETRY_BACKOFF_SECONDS) - 1)]
+                    _log(log_cb, f"[QA Olho Clínico] HTTP {resp.status_code} transitório em {cand_model} -> aguardando {wait_s:.0f}s...")
+                    time.sleep(wait_s)
+                    continue
+                break
             if resp.status_code >= 300:
                 raise RuntimeError(f"Gemini QA HTTP {resp.status_code} ({cand_model}): {resp.text[:240]}")
+
             body = resp.json()
             cands = body.get("candidates") or []
             if not cands:
                 last_err = f"{cand_model} não retornou candidates"
-                continue
+                if attempt < QA_MAX_ATTEMPTS:
+                    wait_s = QA_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(QA_RETRY_BACKOFF_SECONDS) - 1)]
+                    time.sleep(wait_s)
+                    continue
+                break
             parts = (cands[0].get("content") or {}).get("parts") or []
             cand_text = "".join(
                 str(p.get("text") or "")
@@ -984,8 +959,11 @@ Respond ONLY with valid JSON in Brazilian Portuguese (for notes, highlights, and
             ).strip()
             if not cand_text:
                 last_err = f"{cand_model} retornou resposta vazia"
-                continue
-            # Valida se o JSON retornado está íntegro antes de sair do loop (evita falha por truncamento de thinking tokens)
+                if attempt < QA_MAX_ATTEMPTS:
+                    wait_s = QA_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(QA_RETRY_BACKOFF_SECONDS) - 1)]
+                    time.sleep(wait_s)
+                    continue
+                break
             try:
                 report = _parse_qa_json(
                     cand_text,
@@ -997,11 +975,15 @@ Respond ONLY with valid JSON in Brazilian Portuguese (for notes, highlights, and
                 break
             except Exception as parse_exc:
                 last_err = f"{cand_model} retornou JSON truncado/inválido ({parse_exc})"
-                _log(log_cb, f"[QA Olho Clínico] {last_err} -> tentando próximo modelo...")
-                continue
+                if attempt < QA_MAX_ATTEMPTS:
+                    wait_s = QA_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(QA_RETRY_BACKOFF_SECONDS) - 1)]
+                    _log(log_cb, f"[QA Olho Clínico] {last_err} -> aguardando {wait_s:.0f}s para retry...")
+                    time.sleep(wait_s)
+                    continue
+                break
 
         if not text_out:
-            raise RuntimeError(last_err or "Nenhum modelo Gemini QA respondeu.")
+            raise RuntimeError(last_err or f"{cand_model} não respondeu após {QA_MAX_ATTEMPTS} tentativas.")
         report["model"] = used_model
         _log(
             log_cb,

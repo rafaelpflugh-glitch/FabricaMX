@@ -29,6 +29,7 @@ assets/browser_profiles/
 
 # Cache local de mídia, B-Roll, personalidades, bancos SQLite e históricos por máquina
 assets/cache/
+assets/broll_quarantine/
 assets/crests/
 *.db
 *.db-shm

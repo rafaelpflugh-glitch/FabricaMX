@@ -111,9 +111,95 @@ def list_adb_devices(adb_path: Path | None = None) -> tuple[list[str], list[str]
         return (
             [],
             [],
-            "Nenhum celular conectado. Plugue o aparelho via USB com Depuração USB ativada.",
+            "Nenhum celular conectado. Plugue via USB ou ative Depuração por Wi-Fi na mesma rede.",
         )
     return authorized, unauthorized, ""
+
+
+_IPV4_PORT_RE = re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3}:\d{2,5})\b")
+
+
+def _pick_preferred_serial(authorized: list[str], preferred: str = "") -> str:
+    """Escolhe um único serial ativo de forma determinística (evitando ambiguidade Wi-Fi + mDNS)."""
+    if preferred and preferred in authorized:
+        return preferred
+    # Prefere conexão direta USB ou IP:porta antes de entradas mDNS longas quando ambos coexistirem
+    for s in authorized:
+        if "_adb-tls-connect" not in s:
+            return s
+    return authorized[0]
+
+
+def _ensure_connected_serial(adb_path: Path | None = None) -> tuple[str | None, str]:
+    """
+    Garante um dispositivo Android ativo e retorna `(serial, error_msg)`:
+    1. Consulta `adb devices` atrás de um dispositivo com status `device`.
+    2. Se não houver nenhum autorizado, consulta `adb mdns services` procurando `_adb-tls-connect`,
+       executa `adb connect <ip:port>` e valida novamente em `adb devices`.
+    3. Retorna o `serial` ativo para passar `-s <serial>` ao `scrcpy` e ao `adb`.
+    """
+    adb = adb_path or find_scrcpy_and_adb()[1]
+    if adb is None or not adb.is_file():
+        return None, "adb não encontrado. Instale o scrcpy via WinGet (Genymobile.scrcpy)."
+
+    auth, unauth, err = list_adb_devices(adb)
+    if auth:
+        return _pick_preferred_serial(auth), ""
+    if unauth:
+        return None, err
+
+    # Fallback automático via Wi-Fi / mDNS (`_adb-tls-connect`)
+    try:
+        mdns_proc = subprocess.run(
+            [str(adb), "mdns", "services"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except Exception:
+        return None, err
+
+    endpoints: list[str] = []
+    for raw_line in (mdns_proc.stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line or "_adb-tls-connect" not in line:
+            continue
+        m_ep = _IPV4_PORT_RE.search(line)
+        if m_ep:
+            ep = m_ep.group(1)
+            if ep not in endpoints:
+                endpoints.append(ep)
+        else:
+            parts = line.split()
+            if parts and ":" in parts[-1] and parts[-1] not in endpoints:
+                endpoints.append(parts[-1])
+
+    connected_ep = ""
+    for ep in endpoints:
+        try:
+            subprocess.run(
+                [str(adb), "connect", ep],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=8,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            connected_ep = ep
+        except Exception:
+            continue
+        auth2, _unauth2, _err2 = list_adb_devices(adb)
+        if auth2:
+            return _pick_preferred_serial(auth2, preferred=connected_ep), ""
+
+    auth_final, _unauth_final, err_final = list_adb_devices(adb)
+    if auth_final:
+        return _pick_preferred_serial(auth_final, preferred=connected_ep), ""
+    return None, err_final or err
 
 
 def _kill_process_cleanly(proc: subprocess.Popen[Any] | None) -> None:
@@ -185,13 +271,17 @@ class PhoneMirrorManager:
         if sc_path is None or not sc_path.is_file():
             return False, "scrcpy não encontrado. Instale via: winget install Genymobile.scrcpy", False
 
-        auth, _unauth, err = list_adb_devices(adb_path)
-        if not auth:
+        serial, err = _ensure_connected_serial(adb_path)
+        if not serial:
             return False, err, False
 
         cmd = [
             str(sc_path),
+            "-s",
+            serial,
             "--no-audio",
+            "--mouse=uhid",
+            "--keyboard=uhid",
             "--max-size",
             str(int(max_size)),
             "--window-title",
@@ -248,8 +338,8 @@ def push_video_to_phone(
     if adb is None or not adb.is_file():
         return False, "adb não encontrado. Instale o scrcpy via WinGet (Genymobile.scrcpy)."
 
-    auth, _unauth, err = list_adb_devices(adb)
-    if not auth:
+    serial, err = _ensure_connected_serial(adb)
+    if not serial:
         return False, err
 
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", src.name).strip("_") or "fabrica_tk_short.mp4"
@@ -257,7 +347,7 @@ def push_video_to_phone(
 
     try:
         push_res = subprocess.run(
-            [str(adb), "push", str(src), remote_path],
+            [str(adb), "-s", serial, "push", str(src), remote_path],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -266,19 +356,21 @@ def push_video_to_phone(
             creationflags=_CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
-        return False, "Tempo esgotado ao enviar o vídeo para o celular via USB."
+        return False, "Tempo esgotado ao enviar o vídeo para o celular."
     except Exception as exc:
         return False, f"Falha ao executar adb push: {exc}"
 
     if push_res.returncode != 0:
         detail = " ".join(((push_res.stderr or "") + " " + (push_res.stdout or "")).split())[:140]
-        return False, f"Erro no adb push: {detail or 'verifique o cabo USB e o espaço no aparelho.'}"
+        return False, f"Erro no adb push: {detail or 'verifique a conexão e o espaço no aparelho.'}"
 
     # Atualiza galeria/TikTok imediatamente via MEDIA_SCANNER_SCAN_FILE (best-effort)
     try:
         subprocess.run(
             [
                 str(adb),
+                "-s",
+                serial,
                 "shell",
                 "am",
                 "broadcast",

@@ -971,15 +971,25 @@ def _fix_spanish_orthography(text: str) -> str:
     out = re.sub(r"\banos\b", "años", out)
 
     # Concordância de gênero estrita para "La Máquina" (SEMPRE feminino em espanhol: bicampeona / tricampeona / campeona!)
-    out = re.sub(r"\b(La\s+M[aá]quina)\s+bicampe[oó]n\b", r"\1 bicampeona", out)
-    out = re.sub(r"\b(la\s+m[aá]quina)\s+bicampe[oó]n\b", r"\1 bicampeona", out)
-    out = re.sub(r"\b(LA\s+M[AÁ]QUINA)\s+BICAMPE[OÓ]N\b", r"\1 BICAMPEONA", out)
-    out = re.sub(r"\b(La\s+M[aá]quina)\s+tricampe[oó]n\b", r"\1 tricampeona", out)
-    out = re.sub(r"\b(la\s+m[aá]quina)\s+tricampe[oó]n\b", r"\1 tricampeona", out)
-    out = re.sub(r"\b(LA\s+M[AÁ]QUINA)\s+TRICAMPE[OÓ]N\b", r"\1 TRICAMPEONA", out)
-    out = re.sub(r"\b(La\s+M[aá]quina)\s+campe[oó]n\b", r"\1 campeona", out)
-    out = re.sub(r"\b(la\s+m[aá]quina)\s+campe[oó]n\b", r"\1 campeona", out)
-    out = re.sub(r"\b(LA\s+M[AÁ]QUINA)\s+CAMPE[OÓ]N\b", r"\1 CAMPEONA", out)
+    def _fem_campeona(m: re.Match[str]) -> str:
+        prefix = m.group(1)
+        word = m.group(2)
+        if word.isupper():
+            return prefix + re.sub(r"[OÓ]N$", "ONA", word)
+        return prefix + re.sub(r"[oó]n$", "ona", word)
+
+    out = re.sub(
+        r"\b(La\s+M[aá]quina\s+)((?:bi|tri)?campe[oó]n)\b",
+        _fem_campeona,
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\b(La\s+M[aá]quina\b[^.!?]{0,140}?\b(?:como|es|fue|ser|siendo|consagrarse|coronarse|salir|llegar|mantenerse|actual|vigente)\s+)((?:bi|tri)?campe[oó]n)\b",
+        _fem_campeona,
+        out,
+        flags=re.IGNORECASE,
+    )
 
     # Apócope obrigatória em espanhol antes de substantivo masculino (`treinta y uno años` -> `treinta y un años`)
     out = re.sub(
@@ -1669,6 +1679,28 @@ def _detect_sentence_pleonasms(beats: list[dict[str, Any]]) -> list[tuple[int, s
     return findings
 
 
+def sanitize_single_story_list_markers(beats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Higiene do Motor v1 (pauta única): proíbe `list_marker` órfão (ex.: `01 · DOMINIO` sem `02` e `03`).
+    Se houver menos de 2 marcadores sequenciais (`01` e `02`), remove qualquer `list_marker` órfão!
+    """
+    lm_indices: list[int] = []
+    lm_nums: set[int] = set()
+    for i, b in enumerate(beats):
+        vc = b.get("visual_callout")
+        if isinstance(vc, dict) and str(vc.get("type") or "").strip().lower() == "list_marker":
+            lm_indices.append(i)
+            m_num = re.match(r"^\s*0?(\d+)", str(vc.get("text") or ""))
+            if m_num:
+                lm_nums.add(int(m_num.group(1)))
+    # Só mantém `list_marker` em vídeo de pauta única se for lista real (>=2 itens começando em 01 e 02)
+    is_valid_list = len(lm_indices) >= 2 and 1 in lm_nums and 2 in lm_nums
+    if not is_valid_list:
+        for i in lm_indices:
+            beats[i]["visual_callout"] = None
+    return beats
+
+
 def generate_sports_viral_script(
     article: dict[str, Any],
     preset_cfg: dict[str, Any],
@@ -2041,6 +2073,13 @@ Respond ONLY with valid JSON:
 
     # Sincronia exata de `subject_name` com o texto falado de cada beat (nunca coloca foto 1 beat antes do nome ser citado!)
     cleaned_beats = align_beat_subjects_to_text(cleaned_beats)
+
+    # Higiene Motor v1: proíbe `list_marker` órfão (`01 · ...` sem `02`/`03`) em vídeos de pauta única!
+    cleaned_beats = sanitize_single_story_list_markers(cleaned_beats)
+
+    # Garante pergunta final em espanhol começando com `¿` (sem perder o sinal de abertura)
+    if not is_en and cleaned_beats:
+        cleaned_beats[-1]["text"] = _ensure_spanish_question_marks(cleaned_beats[-1]["text"])
 
     # Trava rigorosa de no MÁXIMO 5 personagens distintos por vídeo (`subject_name: ""` nos demais beats!)
     allowed_subjects: list[str] = []
@@ -2803,7 +2842,7 @@ def _audit_contact_sheet_gemini_vision(
     log_cb: LogCallback | None = None,
 ) -> dict[int, str]:
     """
-    Envia a grade 5x5 em UMA ÚNICA chamada ao `gemini-2.5-flash` para auditar todas as fotos de uma vez.
+    Envia a grade 5x5 em UMA ÚNICA chamada ao `gemini-3-flash-preview` para auditar todas as fotos de uma vez.
     Retorna dict `{slot_idx: motivo_rejeicao}` apenas para fotos sujas ou fora de contexto.
     """
     if not slot_items:
@@ -3010,10 +3049,10 @@ def collect_sports_photos(
     ]
     if initial_items:
         if progress_cb:
-            progress_cb(0.42, "Auditoria Visual Contact Sheet 5x5 (Gemini 2.5 Flash)...")
+            progress_cb(0.42, "Auditoria Visual Contact Sheet 5x5 (Gemini 3 Flash)...")
         _log(
             log_cb,
-            f"[Vision] Auditando {len(initial_items)} fotos em 1 chamada (Contact Sheet 5x5 • gemini-2.5-flash)...",
+            f"[Vision] Auditando {len(initial_items)} fotos em 1 chamada (Contact Sheet 5x5 • gemini-3-flash-preview)...",
         )
         rejected_r1 = _audit_contact_sheet_gemini_vision(
             slot_items=initial_items,
@@ -3198,14 +3237,16 @@ def _process_single_narration_wav(
     ffmpeg: str,
     cancel_token: CancellationToken | None = None,
 ) -> float:
-    """Padroniza 24kHz mono PCM, remove silêncio morto no início E no fim, aplica `atempo` natural e pad curto (<=1.5s)."""
+    """Padroniza 24kHz mono PCM, remove silêncio morto com folga segura nas pontas (65ms inicial + pad final) para nunca cortar a 1ª ou última sílaba."""
     sp = max(0.95, min(1.20, float(speed)))
-    pad_filter = f",apad=pad_dur={tail_pad:.3f}" if tail_pad > 0.05 else ""
+    safe_tail = max(0.45, float(tail_pad))
+    pad_filter = f",apad=pad_dur={safe_tail:.3f}"
     af = (
-        f"silenceremove=start_periods=1:start_duration=0.04:start_threshold=-43dB,"
-        f"areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB,areverse,"
+        f"silenceremove=start_periods=1:start_duration=0.02:start_threshold=-48dB,"
+        f"areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-48dB,areverse,"
         f"atempo={sp:.4f},"
-        f"acompressor=threshold=-16dB:ratio=2.8:attack=5:release=60"
+        f"acompressor=threshold=-16dB:ratio=2.8:attack=5:release=60,"
+        f"adelay=65|65"
         f"{pad_filter}"
     )
     run_cancellable_subprocess(
@@ -4421,6 +4462,7 @@ _OPENING_STATIC_GENERIC_TOKENS = (
     "bandera", "flag", "flags", "escudo", "logo", "crest", "banner", "estatico", "static",
     "vacio", "empty", "pasillo", "hallway", "corridor", "pared", "wall", "fondo", "background",
     "shield", "sign", "poster", "blurry", "desenfoc", "ceiling", "roof", "bench", "asientos",
+    "walking", "caminando", "espalda", "espaldas", "press conference", "conferencia", "interview",
 )
 
 
@@ -4547,6 +4589,7 @@ def _pick_broll_clip_for_category(
     club_profile: dict[str, Any] | None = None,
     is_ex_player_story: bool = False,
     media_history: dict[str, Any] | None = None,
+    strict_single_use: bool = True,
 ) -> tuple[int, dict[str, Any]] | None:
     """
     Faz matching semântico inteligente de categoria (`fans`/`training`/`stadium`/`press_or_arrival`)
@@ -4596,6 +4639,8 @@ def _pick_broll_clip_for_category(
         uses = clip_use_counts.get(idx, 0)
         c_path_key = str(Path(c.get("path") or "").resolve()).lower() if c.get("path") else f"idx_{idx}"
         already_used_clip = 1 if (uses > 0 or c_path_key in used_paths) else 0
+        if strict_single_use and already_used_clip:
+            continue
         src_id = str(c.get("sourceId") or f"clip_{idx}")
         same_as_prev = 1 if (prev_source_id and src_id == prev_source_id) else 0
         src_uses = source_use_counts.get(src_id, 0)
@@ -5027,60 +5072,39 @@ def _generate_sports_viral_65s_impl(
                 f"[Beat #01] OPEN SPLIT ATIVO: '{protagonist_name}' (Vision OK) + B-Roll [{open_right_meta.get('sceneCategory', '?')}]",
             )
     else:
-        # Sem entidade verificada na abertura -> desativa seta '¡MIRA ESTO!' e split-screen,
-        # priorizando mídia de ALTO IMPACTO no frame 0 (nunca repetindo o Beat #01 do vídeo anterior!).
+        # Sem split-screen na abertura -> desativa seta '¡MIRA ESTO!' e SEMPRE prioriza FOTO EDITORIAL FORTE
+        # (matéria / rosto / ação) no Beat #0 (00:00-00:03) — NUNCA abre com B-roll de jogadores andando de costas!
         if beats:
             beats[0]["pointer_overlay"] = None
-        impact_pick = _pick_high_impact_opening_clip(
-            clips=video_clips,
-            clip_use_counts=clip_use_counts,
-            source_use_counts=source_use_counts,
-            source_beat_history=source_beat_history,
-            used_video_paths=used_video_paths,
-            beat=beats[0] if beats else None,
-            media_history=media_history,
-        )
-        # Se o melhor clipe de vídeo ainda parecer estático/genérico e houver foto oficial da matéria com jogador/rosto verificado, prioriza o jogador em destaque!
+        b0_serious = is_serious_or_mourning_beat(str(beats[0].get("text") or "")) if beats else False
         chosen_open_photo: dict[str, Any] | None = None
         if article_fallback_photos:
-            featured_art_photo = next((p for p in article_fallback_photos if p.get("hasFace")), None)
-            if featured_art_photo is not None:
-                best_vid_static = (
-                    impact_pick is None
-                    or _score_opening_impact_clip(impact_pick[1])[0] == 1
-                    or _score_opening_impact_clip(impact_pick[1])[2] >= 8
-                )
-                if best_vid_static:
-                    chosen_open_photo = dict(featured_art_photo)
-                    article_fallback_photos.remove(featured_art_photo)
+            # 1º foto da matéria com rosto/ação (respeitando tom emocional); 2º qualquer foto limpa da matéria
+            for pref_face in (True, False):
+                for p_cand in article_fallback_photos:
+                    if b0_serious and is_festive_celebration_clip(p_cand):
+                        continue
+                    if pref_face and not p_cand.get("hasFace"):
+                        continue
+                    chosen_open_photo = dict(p_cand)
+                    article_fallback_photos.remove(p_cand)
+                    break
+                if chosen_open_photo is not None:
+                    break
 
         if chosen_open_photo is not None:
-            # Libera eventual reserva do clipe de vídeo que não foi usado
-            if impact_pick is not None:
-                c_idx, c_obj = impact_pick
-                clip_use_counts[c_idx] = max(0, clip_use_counts.get(c_idx, 1) - 1)
-                if c_obj.get("path"):
-                    used_video_paths.discard(str(Path(c_obj["path"]).resolve()).lower())
-                sid0 = str(c_obj.get("sourceId") or f"clip_{c_idx}")
-                source_use_counts[sid0] = max(0, source_use_counts.get(sid0, 1) - 1)
-                if sid0 in source_beat_history and 0 in source_beat_history[sid0]:
-                    source_beat_history[sid0].remove(0)
             beat_media_metas[0] = chosen_open_photo
             open_left_meta = dict(chosen_open_photo)
             open_right_meta = dict(chosen_open_photo)
             _log(
                 log_cb,
-                "[Beat #01] Sem split na abertura -> priorizado JOGADOR EM DESTAQUE (foto Vision OK da matéria) no frame 0!",
+                "[Beat #01] Abertura sem split -> FOTO EDITORIAL DA MATÉRIA (Vision OK) no frame 0 (00:00–00:03)!",
             )
-        elif impact_pick is not None:
-            cm0 = dict(impact_pick[1])
-            beat_media_metas[0] = cm0
-            open_left_meta = dict(cm0)
-            open_right_meta = dict(cm0)
-            prev_video_source_id = str(cm0.get("sourceId") or "")
+        else:
+            # Deixa beat 0 livre para receber a foto editorial contextual #0 no Mix Híbrido (antes de qualquer B-Roll!)
             _log(
                 log_cb,
-                f"[Beat #01] Sem split na abertura -> B-Roll de ALTO IMPACTO no frame 0 [{cm0.get('sceneCategory', '?')} • motion={cm0.get('motionScore', '?')} • {str(cm0.get('visionReason') or '')[:48]}]!",
+                "[Beat #01] Sem foto de entidade/matéria na abertura -> reservando Beat #01 para Foto Editorial Contextual de impacto.",
             )
 
     # 5) TRAVA RIGOROSA DO `versus_card` (Regra 3D) ANTES do loop de beats p/ não desperdiçar cota de `sourceId`:
@@ -5381,16 +5405,22 @@ def _generate_sports_viral_65s_impl(
         and str(Path(c.get("path") or "").resolve()).lower() not in used_video_paths
     )
     remaining_free_beats = [
-        bi for bi in range(1, n_total - 1)
+        bi for bi in range(0, n_total - 1)
         if beat_media_metas[bi] is None and bi != vc_beat_idx
     ]
     target_hybrid_photos = max(6, min(n_total // 2, n_total - 4))
     max_allowed_cd_videos = max(1, int(n_total * 0.30))
     min_photos_for_cd_cap = max(0, len(remaining_free_beats) - (fresh_video_available + max_allowed_cd_videos))
-    need_editorial_photos = max(target_hybrid_photos - len(photo_beat_indices), min_photos_for_cd_cap)
+    need_editorial_photos = max(
+        target_hybrid_photos - len(photo_beat_indices),
+        min_photos_for_cd_cap,
+        1 if (beat_media_metas and beat_media_metas[0] is None) else 0,
+    )
 
     if need_editorial_photos > 0 and remaining_free_beats:
         def _editorial_priority(bi_c: int) -> tuple[int, int]:
+            if bi_c == 0:
+                return (-1, 0)
             txt_c = normalize_text(str(beats[bi_c].get("text") or ""))
             is_ser_c = is_serious_or_mourning_beat(txt_c)
             has_concrete = any(
@@ -5462,11 +5492,47 @@ def _generate_sports_viral_65s_impl(
                 if beat_media_metas[bi_ed] is None:
                     beat_media_metas[bi_ed] = dict(ed_meta)
                     photo_beat_indices.append(bi_ed)
+                    if bi_ed == 0:
+                        open_left_meta = dict(ed_meta)
+                        open_right_meta = dict(ed_meta)
                     _log(
                         log_cb,
                         f"[Beat #{bi_ed + 1:02d}] FOTO EDITORIAL CONTEXTUAL '{ed_meta.get('subjectName', '')}' "
                         f"(Ken Burns • tone={ed_meta.get('emotionalTone', 'neutral')} • {ed_meta['width']}x{ed_meta['height']})",
                     )
+
+    # Garantia absoluta para Beat #0: se ainda estiver livre após fotos da matéria e editoriais,
+    # nunca abre com B-roll de treino/andando de costas — busca 1 foto editorial dedicada ou B-roll de torcida/estádio!
+    if beat_media_metas and beat_media_metas[0] is None:
+        non_training_clips = [
+            c for c in video_clips
+            if str(c.get("sceneCategory") or "") in ("fans", "stadium")
+            and _score_opening_impact_clip(c)[0] == 0
+        ]
+        impact_pick0 = _pick_high_impact_opening_clip(
+            clips=non_training_clips if non_training_clips else video_clips,
+            clip_use_counts=clip_use_counts if not non_training_clips else {},
+            source_use_counts=source_use_counts,
+            source_beat_history=source_beat_history,
+            used_video_paths=used_video_paths,
+            beat=beats[0] if beats else None,
+            media_history=media_history,
+        )
+        if impact_pick0 is not None:
+            cm0 = dict(impact_pick0[1])
+            if non_training_clips:
+                for orig_i, orig_c in enumerate(video_clips):
+                    if orig_c.get("path") == cm0.get("path"):
+                        clip_use_counts[orig_i] = clip_use_counts.get(orig_i, 0) + 1
+                        break
+            beat_media_metas[0] = cm0
+            open_left_meta = dict(cm0)
+            open_right_meta = dict(cm0)
+            prev_video_source_id = str(cm0.get("sourceId") or "")
+            _log(
+                log_cb,
+                f"[Beat #01] Fallback final de abertura -> B-Roll de impacto [{cm0.get('sceneCategory', '?')}] (zero treino de costas).",
+            )
 
     # Aloca B-Roll auditado com matching semântico inteligente + 0 `.mp4` repetidos + anti-repetição (máx 2/fonte, distância >= 4 beats)
     # + TRAVA DE VARIEDADE: no MÁXIMO 3 beats consecutivos da mesma categoria de B-Roll (intercalando training/fans/stadium até o final!)

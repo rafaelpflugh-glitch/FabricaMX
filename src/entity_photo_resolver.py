@@ -1,4 +1,4 @@
-"""Resolução e Cache Verificado de Personalidades (Wikimedia/Wikipedia + Imprensa + Gemini 2.5 Flash Vision).
+"""Resolução e Cache Verificado de Personalidades (Wikimedia/Wikipedia + Imprensa + Gemini 3 Flash Vision).
 
 Regras V1.0:
 1. Cache local verificado em `assets/cache/entities/<preset_slug>/`.
@@ -6,7 +6,7 @@ Regras V1.0:
    - 1º Cache local verificado (sem repetir imagem no mesmo vídeo).
    - 2º Wikimedia Commons API / Wikipedia API (identidade precisa, gratuita e limpa).
    - 3º Imprensa esportiva (`"<NOME EXATO>" <clube/cargo> portrait OR press conference`).
-3. Validação obrigatória em lote via Contact Sheet numerado no `gemini-2.5-flash` com perguntas explícitas:
+3. Validação obrigatória em lote via Contact Sheet numerado no `gemini-3-flash-preview` com perguntas explícitas:
    - "A foto #X mostra claramente [NOME DA PESSOA]?"
    - "A foto está limpa (sem texto, tarja de TV, escudo recortado colado ou marca d'água)?"
 4. Regra rígida: se nenhuma foto for aprovada como sendo realmente aquela pessoa, retorna `None`
@@ -744,7 +744,7 @@ def _verify_entity_sheet_gemini_vision(
     log_cb: LogCallback | None = None,
 ) -> dict[int, dict[str, Any]]:
     """
-    Valida em lote (Contact Sheet numerado) via `gemini-2.5-flash` com perguntas explícitas:
+    Valida em lote (Contact Sheet numerado) via `gemini-3-flash-preview` com perguntas explícitas:
     1) A foto #X mostra claramente [NOME DA PESSOA]?
     2) A camisa/clube/época é coerente com o contexto da matéria (zero montagem/clube antigo errado)?
     3) A foto está limpa (sem texto, tarja de TV, escudo recortado colado ou marca d'água)?
@@ -854,7 +854,7 @@ def resolve_verified_entities_batch(
     Resolve em lote uma lista de `subject_name` únicos (máx 4–5 por vídeo):
     1. Checa cache verificado local `assets/cache/entities/<preset_slug>/`.
     2. Para os ausentes no cache, baixa até 4 candidatos (Wikimedia Commons/Wikipedia + Imprensa)
-       e valida TODOS em lote no `gemini-2.5-flash` via Contact Sheet numerado.
+       e valida TODOS em lote no `gemini-3-flash-preview` via Contact Sheet numerado.
     3. Salva aprovados no cache e registra na deduplicação global (`sourceUrl` normalizada + `SHA-256`).
     4. Se nenhum candidato for aprovado para um personagem, retorna `None` (ZERO substituto aleatório!).
     """

@@ -13,7 +13,7 @@ Regras V1.0 de Produção:
      cortando 5s iniciais e 5s finais e 12% inferiores anti-tarja.
 4. Auditoria Visual de Cenas via Gemini 2.5 Flash Vision (Contact Sheet de Keyframes):
    - Extrai 1 frame do meio de cada clipe candidato (3–4s), monta 1 contact sheet numerado e envia
-     em 1 ÚNICA chamada ao `gemini-2.5-flash` com o perfil do clube (`club_profiles.json`).
+     em 1 ÚNICA chamada ao `gemini-3-flash-preview` com o perfil do clube (`club_profiles.json`).
    - REJEITA tela preta com texto/carta corrida, banner/tarja gigante de TV, camisa/estádio de outro
      time ou seleção (ex.: verde do México), close aleatório sem contexto (ônibus, parede, segurança/staff).
    - CLASSIFICA cada clipe aprovado em: `training`, `fans`, `stadium`, `press_or_arrival`.
@@ -1375,7 +1375,7 @@ def audit_broll_clips_gemini_vision(
     log_cb: LogCallback | None = None,
 ) -> list[dict[str, Any]]:
     """
-    Auditoria visual semântica em 1 ÚNICA chamada ao `gemini-2.5-flash` via Contact Sheet de Keyframes:
+    Auditoria visual semântica em 1 ÚNICA chamada ao `gemini-3-flash-preview` via Contact Sheet de Keyframes:
     1. REJEITA tela preta com texto/carta corrida, banner/tarja gigante de TV com nome de jogador,
        camisa/estádio de outro clube ou seleção nacional (ex.: verde do México para Club América),
        ou close aleatório sem contexto (ônibus, parede, segurança/staff no corredor).
@@ -1436,7 +1436,8 @@ RULES FOR EACH TILE:
    - NON-SPORTS / DOMESTIC / RANDOM SCENIC / ARCHIVAL B&W / EMPTY GRAPHIC / MUSIC VIDEOS (HARD RULE): REJECT (`"approved": false`) ANY clip showing:
      * People painting a blue wall, home renovation/DIY, restaurants, generic streets/cars, OR random outdoor trees, palm trees, ferris wheels, empty building facades, parking lots, or distant exterior flags without clear stadium stands, pitch/court, or real match/training context;
      * Black-and-white / monochrome / vintage / historical archival footage (e.g., "Antes y Después" old B&W restaurant or decades-old scenes);
-     * Empty solid-color graphic screens, transition wipes, or nearly blank colored backgrounds with just a club crest/logo;
+     * Empty solid-color graphic screens, transition wipes, static "CONFERENCIA DE PRENSA" / "LIVE" stream waiting slates, or nearly blank colored backgrounds with just a giant club crest/logo;
+     * Close-up talking-head shots of fans, reporters, or players in caps/sunglasses speaking silently into a microphone or street vloggers talking to camera, or clips with gray burned-in footer subtitles;
      * Music videos, rap clips, corridos, singers, or colored smoke (e.g., green or red smoke) that contradicts the target club's primary colors!
    - Cheerleaders / dance squad performances (do NOT approve dance-squad routines — we want genuine sports fans in the stands, training, stadium views, or press conferences, never dancers over crisis/training/locker-room beats).
    - Blurred or obstructed close-ups: a pillar, column, concrete wall, handrail, corridor security/staff, exterior of a bus, blurry ground/feet, or a random YouTuber talking to webcam.
